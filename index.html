@@ -170,7 +170,7 @@
           <button class="btn" id="s-enregistrer">Enregistrer</button>
           <button class="btn" id="s-soumettre">Soumettre à la direction</button>
           <button class="btn sec" id="s-retirer">Retirer la soumission</button>
-          <button class="btn sec" id="s-exporter">Exporter le tableau Excel</button>
+          <button class="btn sec" id="s-exporter">Exporter le tableau de suivi (Excel)</button>
           <button class="btn dir" id="s-verifier">Marquer vérifiée</button>
           <button class="btn del dir" id="s-renvoyer">Renvoyer pour correction</button>
         </div>
@@ -205,7 +205,7 @@
           <label>Niveau<select id="v-niveau"></select></label>
           <label>Statut<select id="v-statut"><option value="">Tous</option><option>SOUMISE</option><option>BROUILLON</option><option>A_CORRIGER</option><option>VERIFIEE</option></select></label>
           <button class="btn sec" id="v-charger">Afficher</button>
-          <button class="btn" id="v-tout">Télécharger la liste affichée (un fichier)</button>
+          <button class="btn" id="v-tout">Télécharger les tableaux de suivi</button>
         </div>
         <div id="m-verif" class="msg"></div>
         <div class="scroll" style="margin-top:12px" id="v-liste"></div>
@@ -229,7 +229,9 @@
 // ================================================================ configuration
 const CONFIG = { url: "https://elwmavmjbawzfeahygxg.supabase.co", cle: "sb_publishable_lmTlhXHglLjCUr70lJCeFA_eoU1xRde" };
 const sb = supabase.createClient(CONFIG.url, CONFIG.cle);
-const TYPES = ["PRISE DE CONTACT","COURS","TD/TP","EVALUATION","EXAMEN","RATTRAPAGE","ANNULE","TERRAIN"];
+const TYPES = ["PRISE DE CONTACT","COURS","TD/TP","EVALUATION","EXAMEN","RATTRAPAGE","ANNULE","DEPROGRAMME","TERRAIN"];
+const SANS_COURS = t => t === "ANNULE" || t === "DEPROGRAMME";   // 0 hour, cumul unchanged
+const TEXTE_SANS = { ANNULE: "COURS ANNULE", DEPROGRAMME: "COURS DEPROGRAMME" };
 const ROLES = { EN_ATTENTE: "En attente", ASSISTANT: "Assistant(e) suivi des cours", DIRECTION: "Direction des études", ADMIN: "Administrateur" };
 const STATUTS = { BROUILLON: "Brouillon", SOUMISE: "Soumise", VERIFIEE: "Vérifiée", A_CORRIGER: "À corriger" };
 let moi = null, NIV = [];
@@ -413,7 +415,7 @@ function dessinerSaisie() {
     const a = D.aff[r.affectation_id], bloc = D.bloc(a);
     if (bloc !== prec) { h += `<div class="bloc-titre">${esc(bloc)}</div>`; prec = bloc; }
     const dis = ro ? "disabled" : "";
-    h += `<div class="carte ${r.type === "ANNULE" ? "annule" : ""}" data-i="${i}">
+    h += `<div class="carte ${SANS_COURS(r.type) ? "annule" : ""}" data-i="${i}">
       <h3>${esc(libelle(a))}</h3><div class="meta"></div>
       <div class="grille">
         <label>Type<select data-f="type" ${dis}>${TYPES.map(t => `<option ${t === r.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -426,39 +428,52 @@ function dessinerSaisie() {
         <label class="g3">Observation du prof<input data-f="obs_prof" list="dl-obs" value="${esc(r.obs_prof)}" ${dis}></label>
         <label class="g3">Observation de la classe<input data-f="obs_classe" list="dl-obs" value="${esc(r.obs_classe)}" ${dis}></label>
       </div>
-      ${ro ? "" : `<div style="margin-top:8px"><button class="btn del petit" data-retirer="${i}">Pas de cours de ce module cette semaine (retirer)</button></div>`}
+      ${ro ? "" : `<div class="row" style="margin-top:10px">${r.type === "DEPROGRAMME" ? "" : `<button class="btn sec petit" data-deprog="${i}">Cours déprogrammé cette semaine</button>`}<button class="btn del petit" data-retirer="${i}">Module absent de cette semaine (retirer)</button></div>`}
     </div>`;
   });
   $("#s-cartes").innerHTML = h;
   document.querySelectorAll("#s-cartes .carte").forEach(c => majCarte(c));
   $("#s-cartes").querySelectorAll("[data-f]").forEach(x => x.onchange = () => {
-    const c = x.closest(".carte"), r = SA.lignes[+c.dataset.i], f = x.dataset.f;
+    const c = x.closest(".carte"), r = SA.lignes[+c.dataset.i], f = x.dataset.f, ancien = r.type;
     r[f] = x.type === "number" ? (x.value === "" ? null : +x.value) : x.value.trim().toUpperCase();
     if (x.type !== "number") x.value = r[f];
     if (f === "type") {
-      if (r.type === "ANNULE") { r.heures = 0; if (!r.contenu) r.contenu = "COURS ANNULE"; r.presents = null; }
+      if (SANS_COURS(r.type)) sansCours(r, r.type);
+      else if (SANS_COURS(ancien)) reprendreCours(r);
       return dessinerSaisie();
     }
     majCarte(c);
   });
+  $("#s-cartes").querySelectorAll("[data-deprog]").forEach(b => b.onclick = () => { sansCours(SA.lignes[+b.dataset.deprog], "DEPROGRAMME"); dessinerSaisie(); });
   $("#s-cartes").querySelectorAll("[data-retirer]").forEach(b => b.onclick = () => {
     const r = SA.lignes[+b.dataset.retirer]; if (r.id) SA.supprimer.push(r.id);
     SA.lignes.splice(+b.dataset.retirer, 1); dessinerSaisie();
   });
 }
+// cancelled or deprogrammed: no hour, no attendance, the model only keeps the label and the cumul
+function sansCours(r, type) {
+  r.type = type; r.heures = 0; r.presents = null;
+  if (!r.contenu || Object.values(TEXTE_SANS).includes(r.contenu)) r.contenu = TEXTE_SANS[type];
+  if (r.obs_prof === "NEANT") r.obs_prof = ""; if (r.obs_classe === "NEANT") r.obs_classe = ""; if (r.actions === "RAS") r.actions = "";
+}
+function reprendreCours(r) {
+  if (Object.values(TEXTE_SANS).includes(r.contenu)) r.contenu = "";
+  if (!+r.heures) r.heures = +SA.D.aff[r.affectation_id]?.heures_seance || 3;
+  r.obs_prof ||= "NEANT"; r.obs_classe ||= "NEANT"; r.actions ||= "RAS";
+}
 function problemes(r) {
   const p = [];
   if (r.presents != null && r.effectif != null && +r.presents > +r.effectif) p.push("Présents supérieurs à l'effectif");
-  if (r.type !== "ANNULE" && !r.contenu) p.push("Contenu manquant");
-  if (r.type !== "ANNULE" && r.presents == null) p.push("Présents manquants");
-  if (r.type === "ANNULE" && +r.heures > 0) p.push("Cours annulé : 0 heure");
+  if (!SANS_COURS(r.type) && !r.contenu) p.push("Contenu manquant");
+  if (!SANS_COURS(r.type) && r.presents == null) p.push("Présents manquants");
+  if (SANS_COURS(r.type) && +r.heures > 0) p.push("Cours annulé ou déprogrammé : 0 heure");
   return p;
 }
 function majCarte(c) {
   const r = SA.lignes[+c.dataset.i], a = SA.D.aff[r.affectation_id];
-  const avant = SA.D.cumul(r.affectation_id, SA.sem, false), apres = avant + (r.type === "ANNULE" ? 0 : (+r.heures || 0));
+  const avant = SA.D.cumul(r.affectation_id, SA.sem, false), apres = avant + (SANS_COURS(r.type) ? 0 : (+r.heures || 0));
   const taux = r.presents != null && +r.effectif ? Math.round(100 * r.presents / r.effectif) + " %" : "-";
-  c.querySelector(".meta").innerHTML = `Cumul avant : <b>${avant} H</b> · après : <b>${apres} H</b> / ${esc(a.volume)} H prévues · Présence : <b>${taux}</b>`;
+  c.querySelector(".meta").innerHTML = (SANS_COURS(r.type) ? `<b style="color:var(--rouge)">${TEXTE_SANS[r.type]} cette semaine, cumul maintenu.</b><br>` : "") + `Cumul avant : <b>${avant} H</b> · après : <b>${apres} H</b> / ${esc(a.volume)} H prévues · Présence : <b>${taux}</b>`;
   const pb = problemes(r); c.classList.toggle("bad", pb.length > 0);
   let al = c.querySelector(".alerte");
   if (pb.length && !al) { al = document.createElement("div"); al.className = "alerte"; c.querySelector(".grille").after(al); }
@@ -470,7 +485,7 @@ async function enregistrerSaisie(silencieux) {
   const bad = SA.lignes.filter(r => r.presents != null && r.effectif != null && +r.presents > +r.effectif);
   if (bad.length) { msg("#m-saisie", "À corriger : présents supérieurs à l'effectif.", false); return false; }
   const champs = ["affectation_id","semaine","type","heures","contenu","objectif","obs_prof","obs_classe","actions","presents","effectif"];
-  const lignes = SA.lignes.map(r => { const o = {}; champs.forEach(f => o[f] = r[f]); if (o.type === "ANNULE") o.heures = 0; o.heures = +o.heures || 0; return o; });
+  const lignes = SA.lignes.map(r => { const o = {}; champs.forEach(f => o[f] = r[f]); if (SANS_COURS(o.type)) { o.heures = 0; o.presents = null; } o.heures = +o.heures || 0; return o; });
   if (lignes.length) {
     const { error } = await sb.from("seances").upsert(lignes, { onConflict: "affectation_id,semaine" });
     if (error) { msg("#m-saisie", "Enregistrement refusé : " + error.message, false); return false; }
@@ -508,14 +523,30 @@ $("#s-renvoyer").onclick = async () => {
 $("#s-exporter").onclick = async () => {
   if (!SA.D) return;
   if (!verrouille() && !(await enregistrerSaisie(true))) return;
-  const wb = new ExcelJS.Workbook(); feuilleSemaine(wb, SA.nid, SA.sem, SA.D, "");
-  await telecharger(wb, nomOnglet(SA.sem, SA.type, niveau(SA.nid).code + " ") + ".xlsx");
-  msg("#m-saisie", "Tableau exporté (dossier Téléchargements).", true);
+  const r = await exporterTableau(SA.nid, SA.D, anneeSemaine(SA.D, SA.sem));
+  msg("#m-saisie", `« ${r.nom} » exporté : ${r.n} semaine(s), une feuille par semaine (dossier Téléchargements).`, true);
 };
 
 // ================================================================ export Excel (présentation des tableaux habituels)
-function feuilleSemaine(wb, nid, sem, D, prefixe) {
-  const n = niveau(nid), lignes = D.seances.filter(x => x.semaine === sem && D.aff[x.affectation_id]);
+// school year of a week = year of its semesters ("2026-2027"); a level's semesters can run past December
+function anneeSemaine(D, sem) {
+  const de = D.seances.filter(x => x.semaine === sem && D.aff[x.affectation_id]).map(x => D.sem[D.aff[x.affectation_id].semestre_id]?.annee);
+  const couvre = D.semestres.filter(s => (!s.date_debut || s.date_debut <= plus(sem, 6)) && (!s.date_fin || s.date_fin >= sem)).map(s => s.annee);
+  return de.concat(couvre).find(Boolean) || anneeScolaire(sem);
+}
+// one workbook per level and school year, one sheet per week in date order, like the paper model
+async function exporterTableau(nid, D, annee) {
+  const n = niveau(nid), wb = new ExcelJS.Workbook();
+  const sems = [...new Set(D.seances.filter(x => D.sem[D.aff[x.affectation_id]?.semestre_id]?.annee === annee).map(x => x.semaine))].sort();
+  sems.forEach(s => feuilleSemaine(wb, nid, s, D, "", annee));
+  if (!sems.length) feuilleSemaine(wb, nid, SA.sem || anneeDebut(annee), D, "", annee);
+  const nom = `${n.code} TABLEAU DE SUIVI ${n.code} ${annee.replace(/\s*-\s*/, " - ")}`;
+  await telecharger(wb, nom + ".xlsx");
+  return { nom, n: sems.length };
+}
+const anneeDebut = a => (parseInt(a) || new Date().getFullYear()) + "-10-01";
+function feuilleSemaine(wb, nid, sem, D, prefixe, annee) {
+  const n = niveau(nid), lignes = D.seances.filter(x => x.semaine === sem && D.aff[x.affectation_id] && (!annee || D.sem[D.aff[x.affectation_id].semestre_id]?.annee === annee));
   let nom = nomOnglet(sem, n.type_semaine, prefixe), k = 2;
   while (wb.getWorksheet(nom)) nom = nom.slice(0, 28) + " " + k++;
   const ws = wb.addWorksheet(nom, { pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 }, views: [{ showGridLines: false }] });
@@ -541,7 +572,7 @@ function feuilleSemaine(wb, nid, sem, D, prefixe) {
     for (const x of lb) {
       r++;
       const a = D.aff[x.affectation_id];
-      const pres = x.type !== "ANNULE" && x.presents != null ? `${x.presents} SUR ${x.effectif ?? ""}`.trim() : "";
+      const pres = !SANS_COURS(x.type) && x.presents != null ? `${x.presents} SUR ${x.effectif ?? ""}`.trim() : "";
       const vals = [libelle(a), x.contenu, x.objectif, x.obs_prof, x.obs_classe, x.actions, `${D.cumul(a.id, sem, true)}H`, pres];
       vals.forEach((v, i) => {
         const c = ws.getCell(r, i + 1); c.value = v || null; c.font = police(12); c.border = cadre;
@@ -575,13 +606,13 @@ async function listerSemaines() {
         const st = D.semaines.find(x => x.semaine === s);
         const statut = st?.statut || "BROUILLON";
         if (filtre && statut !== filtre) continue;
-        LISTE.push({ nid, s, statut, st, n: D.seances.filter(x => x.semaine === s).length, ann: D.seances.filter(x => x.semaine === s && x.type === "ANNULE").length });
+        LISTE.push({ nid, s, statut, st, n: D.seances.filter(x => x.semaine === s).length, ann: D.seances.filter(x => x.semaine === s && SANS_COURS(x.type)).length });
       }
     }
   } catch (e) { return msg("#m-verif", "Chargement impossible : " + e.message, false); }
   LISTE.sort((a, b) => (b.s.localeCompare(a.s)) || (niveau(a.nid).ordre - niveau(b.nid).ordre));
   if (!LISTE.length) { $("#v-liste").innerHTML = `<p class="vide">Aucune semaine.</p>`; return; }
-  $("#v-liste").innerHTML = `<table><tr><th>Niveau</th><th>Semaine</th><th>Statut</th><th>Lignes</th><th>Annulés</th><th>Soumise le</th><th></th></tr>` +
+  $("#v-liste").innerHTML = `<table><tr><th>Niveau</th><th>Semaine</th><th>Statut</th><th>Lignes</th><th>Annulés ou déprog.</th><th>Soumise le</th><th></th></tr>` +
     LISTE.map((x, i) => `<tr><td>${esc(niveau(x.nid).code)}</td><td>${titreSemaine(x.s, niveau(x.nid).type_semaine)}</td>
       <td><span class="statut st-${x.statut}">${STATUTS[x.statut]}</span>${x.st?.commentaire ? `<div style="font-size:12px">${esc(x.st.commentaire)}</div>` : ""}</td>
       <td>${x.n}</td><td>${x.ann}</td><td>${x.st?.soumise_le ? new Date(x.st.soumise_le).toLocaleDateString("fr-FR") : ""}</td>
@@ -590,7 +621,7 @@ async function listerSemaines() {
       ${["SOUMISE","VERIFIEE"].includes(x.statut) ? `<button class="btn del petit" data-ko="${i}">Renvoyer</button>` : ""}</td></tr>`).join("") + `</table>`;
   const l = $("#v-liste");
   l.querySelectorAll("[data-ouvrir]").forEach(b => b.onclick = () => { const x = LISTE[+b.dataset.ouvrir]; $("#s-niveau").value = x.nid; $("#s-date").value = x.s; document.querySelector('#menu [data-o="saisie"]').click(); chargerSaisie(); });
-  l.querySelectorAll("[data-dl]").forEach(b => b.onclick = async () => { const x = LISTE[+b.dataset.dl], n = niveau(x.nid); const wb = new ExcelJS.Workbook(); feuilleSemaine(wb, x.nid, x.s, cacheNiveau[x.nid], ""); await telecharger(wb, nomOnglet(x.s, n.type_semaine, n.code + " ") + ".xlsx"); });
+  l.querySelectorAll("[data-dl]").forEach(b => b.onclick = async () => { const x = LISTE[+b.dataset.dl], D = cacheNiveau[x.nid]; const r = await exporterTableau(x.nid, D, anneeSemaine(D, x.s)); msg("#m-verif", `« ${r.nom} » téléchargé (${r.n} semaine(s)).`, true); });
   const statuer = async (x, statut, commentaire) => {
     const { error } = await sb.from("semaines").upsert({ niveau_id: x.nid, semaine: x.s, statut, commentaire }, { onConflict: "niveau_id,semaine" });
     if (error) return msg("#m-verif", "Refusé : " + error.message, false);
@@ -601,11 +632,13 @@ async function listerSemaines() {
 }
 $("#v-tout").onclick = async () => {
   if (!LISTE.length) return msg("#m-verif", "Afficher d'abord une liste.", false);
-  const wb = new ExcelJS.Workbook();
-  [...LISTE].sort((a, b) => (niveau(a.nid).ordre - niveau(b.nid).ordre) || a.s.localeCompare(b.s))
-    .forEach(x => feuilleSemaine(wb, x.nid, x.s, cacheNiveau[x.nid], niveau(x.nid).code + " "));
-  await telecharger(wb, "SUIVI DES COURS " + new Date().toISOString().slice(0, 10) + ".xlsx");
-  msg("#m-verif", `${LISTE.length} semaine(s) téléchargée(s) dans un seul fichier (un onglet par semaine).`, true);
+  const faits = new Set(), noms = [];
+  for (const x of [...LISTE].sort((a, b) => niveau(a.nid).ordre - niveau(b.nid).ordre)) {
+    const D = cacheNiveau[x.nid], annee = anneeSemaine(D, x.s), cle = x.nid + annee;
+    if (faits.has(cle)) continue; faits.add(cle);
+    noms.push((await exporterTableau(x.nid, D, annee)).nom);
+  }
+  msg("#m-verif", "Téléchargé : " + noms.join(", ") + " (un classeur par niveau, une feuille par semaine).", true);
 };
 
 // ================================================================ comptes (direction)
@@ -705,7 +738,7 @@ async function ouvrirParam(majSemestres = true) {
     defauts: () => ({ groupe_id: groupes[0].id, volume: 20, heures_seance: 3 }), vide: !profs.length || !modules.length ? "Ajouter d'abord des professeurs et des modules (onglets Professeurs et Modules)." : "",
     apres: () => { delete cacheNiveau[nid]; } });
 }
-function anneeScolaire() { const d = new Date(), y = d.getFullYear(); return d.getMonth() >= 8 ? `${y}-${y + 1}` : `${y - 1}-${y}`; }
+function anneeScolaire(isoD) { const d = isoD ? jour(isoD) : new Date(), y = d.getFullYear(); return d.getMonth() >= 8 ? `${y}-${y + 1}` : `${y - 1}-${y}`; }
 
 // generic editable table: load, add, edit, save (upsert), delete
 async function editeur(cfg) {
