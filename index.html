@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suivi des cours</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<style>
+  :root { --bg:#f4f5f2; --panel:#fff; --ink:#1d2320; --muted:#5d6762; --line:#d6dbd7; --accent:#0f7a3e; --accent-ink:#fff;
+          --warn:#b3261e; --warn-bg:#fdecea; --soft:#eef3ef; --yellow:#fff4b8; --info:#1f5fa8; --info-bg:#e8f0fb; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 "Segoe UI", Calibri, Arial, sans-serif; }
+  header { background:var(--accent); color:var(--accent-ink); padding:12px 16px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+  header h1 { margin:0; font-size:18px; }
+  header .qui { font-size:13px; opacity:.9; }
+  header button { background:transparent; color:#fff; border:1px solid #ffffff99; border-radius:6px; padding:5px 10px; font:inherit; font-size:13px; cursor:pointer; }
+  nav { display:flex; gap:4px; padding:0 16px; background:var(--panel); border-bottom:1px solid var(--line); overflow-x:auto; }
+  nav button, .sous button { border:0; background:none; padding:12px 14px; font:inherit; color:var(--muted); cursor:pointer; border-bottom:3px solid transparent; white-space:nowrap; }
+  nav button.on, .sous button.on { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; }
+  .sous { display:flex; gap:2px; border-bottom:1px solid var(--line); margin-bottom:12px; overflow-x:auto; }
+  main { max-width:1200px; margin:0 auto; padding:16px; }
+  .ecran, .onglet { display:none; } .ecran.on, .onglet.on { display:block; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:14px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+  label { display:flex; flex-direction:column; gap:3px; font-size:13px; color:var(--muted); }
+  input, select, textarea { font:inherit; color:var(--ink); padding:7px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; min-width:0; }
+  input:disabled, select:disabled, textarea:disabled { background:#f3f3f1; color:#444; }
+  textarea { resize:vertical; min-height:54px; }
+  .btn { font:inherit; padding:8px 14px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:var(--accent-ink); cursor:pointer; }
+  .btn.sec { background:#fff; color:var(--accent); }
+  .btn.del { background:#fff; color:var(--warn); border-color:var(--warn); }
+  .btn.petit { padding:4px 9px; font-size:13px; }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .msg { padding:9px 12px; border-radius:6px; margin-top:10px; display:none; white-space:pre-line; }
+  .msg.ok { display:block; background:var(--soft); }
+  .msg.err { display:block; background:var(--warn-bg); color:var(--warn); }
+  .statut { display:inline-block; padding:3px 9px; border-radius:20px; font-size:12px; font-weight:700; letter-spacing:.02em; }
+  .st-BROUILLON { background:#eceeed; color:#444; } .st-SOUMISE { background:var(--info-bg); color:var(--info); }
+  .st-VERIFIEE { background:#dcf2e3; color:#0f7a3e; } .st-A_CORRIGER { background:var(--warn-bg); color:var(--warn); }
+  .bandeau { margin-top:12px; padding:10px 12px; border-radius:8px; background:var(--soft); }
+  .carte { border:1px solid var(--line); border-radius:8px; padding:12px; margin-top:12px; background:#fff; }
+  .carte.bad { border-color:var(--warn); box-shadow:0 0 0 1px var(--warn) inset; }
+  .carte.annule { opacity:.72; }
+  .carte h3 { margin:0 0 2px; font-size:15px; }
+  .meta { font-size:13px; color:var(--muted); margin-bottom:8px; } .meta b { color:var(--ink); }
+  .grille { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:8px; }
+  .g2 { grid-column:span 2; } .g3 { grid-column:span 3; }
+  .alerte { color:var(--warn); font-size:13px; margin-top:6px; }
+  .bloc-titre { margin:18px 0 0; font-size:14px; font-weight:700; color:var(--accent); text-transform:uppercase; letter-spacing:.03em; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px 5px; text-align:left; vertical-align:middle; }
+  th { background:var(--yellow); font-weight:600; white-space:nowrap; }
+  td input, td select { width:100%; padding:5px 6px; }
+  #c-liste td input[data-c], #c-liste td select, #p-table td select { min-width:150px; }
+  #p-table td input:not([type=checkbox]) { min-width:110px; }
+  .scroll { overflow-x:auto; }
+  .vide { color:var(--muted); font-style:italic; padding:10px 0; }
+  .centre { max-width:420px; margin:40px auto; }
+  .lien { background:none; border:0; color:var(--accent); text-decoration:underline; cursor:pointer; font:inherit; padding:0; }
+  .chk { display:inline-flex; flex-direction:row; align-items:center; gap:4px; margin-right:8px; color:var(--ink); }
+  @media (max-width:720px) { .grille { grid-template-columns:repeat(2, minmax(0,1fr)); } .g2, .g3 { grid-column:span 2; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Suivi hebdomadaire des cours</h1>
+  <div id="entete" style="display:none"><span class="qui" id="qui"></span> <button id="deconnexion">Se déconnecter</button></div>
+</header>
+
+<!-- ================================================================ connexion -->
+<div class="ecran" id="e-auth">
+  <div class="centre panel">
+    <div class="sous"><button class="on" data-auth="connexion">Connexion</button><button data-auth="inscription">Créer un compte</button></div>
+    <form id="f-connexion">
+      <label>E-mail<input type="email" id="c-email" required autocomplete="username"></label><br>
+      <label>Mot de passe<input type="password" id="c-mdp" required autocomplete="current-password"></label><br>
+      <button class="btn" type="submit">Se connecter</button>
+      <p style="font-size:13px;color:var(--muted)">Mot de passe oublié : demander à la direction de le réinitialiser.</p>
+    </form>
+    <form id="f-inscription" style="display:none">
+      <label>Nom complet<input id="i-nom" required></label><br>
+      <label>E-mail<input type="email" id="i-email" required autocomplete="username"></label><br>
+      <label>Mot de passe (8 caractères minimum)<input type="password" id="i-mdp" required minlength="8" autocomplete="new-password"></label><br>
+      <label>Confirmer le mot de passe<input type="password" id="i-mdp2" required minlength="8" autocomplete="new-password"></label><br>
+      <button class="btn" type="submit">Créer mon compte</button>
+      <p style="font-size:13px;color:var(--muted)">Le compte devra être validé par la direction avant de pouvoir saisir.</p>
+    </form>
+    <div id="m-auth" class="msg"></div>
+  </div>
+</div>
+
+<div class="ecran" id="e-attente">
+  <div class="centre panel">
+    <h2 style="margin-top:0">Compte en attente de validation</h2>
+    <p>Votre compte est créé. La direction doit vous attribuer un rôle et vos niveaux avant que vous puissiez saisir.</p>
+    <button class="btn sec" id="actualiser">Actualiser</button>
+  </div>
+</div>
+
+<!-- ================================================================ application -->
+<div class="ecran" id="e-app">
+  <nav id="menu">
+    <button data-o="saisie" class="on">Saisie de la semaine</button>
+    <button data-o="parametrage">Paramétrage</button>
+    <button data-o="verification" class="dir">Vérification</button>
+    <button data-o="comptes" class="dir">Comptes</button>
+  </nav>
+  <main>
+    <section class="onglet on" id="o-saisie">
+      <div class="panel">
+        <div class="row">
+          <label>Niveau<select id="s-niveau"></select></label>
+          <label>Semaine (une date de la semaine)<input type="date" id="s-date"></label>
+          <button class="btn sec petit" id="s-prec">◀ Semaine préc.</button>
+          <button class="btn sec petit" id="s-suiv">Semaine suiv. ▶</button>
+          <button class="btn sec" id="s-charger">Charger</button>
+        </div>
+        <div id="s-bandeau"></div>
+        <div class="row" style="margin-top:10px" id="s-actions">
+          <button class="btn" id="s-enregistrer">Enregistrer</button>
+          <button class="btn" id="s-soumettre">Soumettre à la direction</button>
+          <button class="btn sec" id="s-retirer">Retirer la soumission</button>
+          <button class="btn sec" id="s-exporter">Exporter le tableau Excel</button>
+          <button class="btn dir" id="s-verifier">Marquer vérifiée</button>
+          <button class="btn del dir" id="s-renvoyer">Renvoyer pour correction</button>
+        </div>
+        <div id="m-saisie" class="msg"></div>
+      </div>
+      <div id="s-cartes"><p class="vide">Choisir le niveau et une date de la semaine, puis « Charger ».</p></div>
+    </section>
+
+    <section class="onglet" id="o-parametrage">
+      <div class="panel">
+        <div class="sous" id="p-sous">
+          <button data-p="attributions" class="on">Profs et modules attribués</button>
+          <button data-p="semestres">Semestres</button>
+          <button data-p="groupes">Groupes</button>
+          <button data-p="profs">Professeurs</button>
+          <button data-p="modules">Modules</button>
+          <button data-p="niveaux" class="dir">Niveaux d'étude</button>
+        </div>
+        <div class="row" id="p-filtres">
+          <label id="p-l-niveau">Niveau<select id="p-niveau"></select></label>
+          <label id="p-l-semestre">Semestre<select id="p-semestre"></select></label>
+        </div>
+        <p id="p-aide" style="font-size:13px;color:var(--muted)"></p>
+        <div id="p-table"></div>
+        <div id="m-param" class="msg"></div>
+      </div>
+    </section>
+
+    <section class="onglet" id="o-verification">
+      <div class="panel">
+        <div class="row">
+          <label>Niveau<select id="v-niveau"></select></label>
+          <label>Statut<select id="v-statut"><option value="">Tous</option><option>SOUMISE</option><option>BROUILLON</option><option>A_CORRIGER</option><option>VERIFIEE</option></select></label>
+          <button class="btn sec" id="v-charger">Afficher</button>
+          <button class="btn" id="v-tout">Télécharger la liste affichée (un fichier)</button>
+        </div>
+        <div id="m-verif" class="msg"></div>
+        <div class="scroll" style="margin-top:12px" id="v-liste"></div>
+      </div>
+    </section>
+
+    <section class="onglet" id="o-comptes">
+      <div class="panel">
+        <p style="margin-top:0">Valider les comptes : choisir le rôle et, pour un assistant, ses niveaux. La direction et l'administrateur voient tout.</p>
+        <div class="scroll" id="c-liste"></div>
+        <div id="m-comptes" class="msg"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<datalist id="dl-obs"><option value="NEANT"><option value="RAS"><option value="CLASSE RECEPTIVE ET INTERESSEE"><option value="FIN DU MODULE"></datalist>
+<datalist id="dl-semestre"><option value="TRONC COMMUN"><option value="SEMESTRE 1"><option value="SEMESTRE 2"><option value="SEMESTRE 3"><option value="SEMESTRE 4"></datalist>
+
+<script>
+// ================================================================ configuration
+const CONFIG = { url: "https://elwmavmjbawzfeahygxg.supabase.co", cle: "sb_publishable_lmTlhXHglLjCUr70lJCeFA_eoU1xRde" };
+const sb = supabase.createClient(CONFIG.url, CONFIG.cle);
+const TYPES = ["PRISE DE CONTACT","COURS","TD/TP","EVALUATION","EXAMEN","RATTRAPAGE","ANNULE","TERRAIN"];
+const ROLES = { EN_ATTENTE: "En attente", ASSISTANT: "Assistant(e) suivi des cours", DIRECTION: "Direction des études", ADMIN: "Administrateur" };
+const STATUTS = { BROUILLON: "Brouillon", SOUMISE: "Soumise", VERIFIEE: "Vérifiée", A_CORRIGER: "À corriger" };
+let moi = null, NIV = [];
+const cacheNiveau = {};
+
+// ================================================================ outils
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+function msg(id, t, ok) { const e = $(id); e.textContent = t; e.className = "msg " + (ok ? "ok" : "err"); }
+function effacer(id) { $(id).className = "msg"; }
+const estDirection = () => moi && ["DIRECTION","ADMIN"].includes(moi.role);
+function jour(iso) { return new Date(iso + "T12:00:00"); }
+function iso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function plus(isoD, n) { const d = jour(isoD); d.setDate(d.getDate() + n); return iso(d); }
+function niveau(id) { return NIV.find(n => n.id === id); }
+// first day of the week: Monday (Licence, LUN-SAM) or Saturday (Master, SAM-DIM)
+function debutSemaine(isoD, type) {
+  const d = jour(isoD), j = d.getDay();
+  d.setDate(d.getDate() - (type === "SAM-DIM" ? (j + 1) % 7 : (j + 6) % 7));
+  return iso(d);
+}
+const finSemaine = (deb, type) => plus(deb, type === "SAM-DIM" ? 1 : 5);
+const MOIS = ["JANVIER","FEVRIER","MARS","AVRIL","MAI","JUIN","JUILLET","AOUT","SEPTEMBRE","OCTOBRE","NOVEMBRE","DECEMBRE"];
+const MOIS_C = ["JANV","FEV","MARS","AVR","MAI","JUIN","JUIL","AOUT","SEPT","OCT","NOV","DEC"];
+function titreSemaine(deb, type, court) {
+  const d = jour(deb), e = jour(finSemaine(deb, type)), M = court ? MOIS_C : MOIS, dd = x => String(x.getDate()).padStart(2, "0");
+  if (d.getFullYear() !== e.getFullYear()) return `DU ${dd(d)} ${M[d.getMonth()]} ${d.getFullYear()} AU ${dd(e)} ${M[e.getMonth()]} ${e.getFullYear()}`;
+  if (d.getMonth() !== e.getMonth()) return `DU ${dd(d)} ${M[d.getMonth()]} AU ${dd(e)} ${M[e.getMonth()]} ${e.getFullYear()}`;
+  return `DU ${dd(d)} AU ${dd(e)} ${M[e.getMonth()]} ${e.getFullYear()}`;
+}
+function nomOnglet(deb, type, prefixe = "") {
+  for (const n of [prefixe + titreSemaine(deb, type, false), prefixe + titreSemaine(deb, type, true)]) if (n.length <= 31) return n;
+  return (prefixe + deb.split("-").reverse().join("-")).slice(0, 31);
+}
+async function lireTout(construire) {          // reads past the 1 000-row page limit
+  let tout = [], de = 0;
+  for (;;) {
+    const { data, error } = await construire().range(de, de + 999);
+    if (error) throw error;
+    tout = tout.concat(data); if (data.length < 1000) return tout; de += 1000;
+  }
+}
+const libelle = a => [`${a.profs?.civilite || ""} ${a.profs?.nom || ""}`.trim(), a.modules?.intitule || ""].join(" // ") + (a.filieres ? " // " + a.filieres : "");
+
+// ================================================================ connexion
+document.querySelectorAll("[data-auth]").forEach(b => b.onclick = () => {
+  document.querySelectorAll("[data-auth]").forEach(x => x.classList.toggle("on", x === b));
+  $("#f-connexion").style.display = b.dataset.auth === "connexion" ? "" : "none";
+  $("#f-inscription").style.display = b.dataset.auth === "inscription" ? "" : "none";
+  effacer("#m-auth");
+});
+$("#f-connexion").onsubmit = async e => {
+  e.preventDefault();
+  const { error } = await sb.auth.signInWithPassword({ email: $("#c-email").value.trim(), password: $("#c-mdp").value });
+  if (error) return msg("#m-auth", "E-mail ou mot de passe incorrect.", false);
+  demarrer();
+};
+$("#f-inscription").onsubmit = async e => {
+  e.preventDefault();
+  if ($("#i-mdp").value !== $("#i-mdp2").value) return msg("#m-auth", "Les deux mots de passe sont différents.", false);
+  const r = await fonctionComptes({ action: "inscrire", nom: $("#i-nom").value, email: $("#i-email").value, password: $("#i-mdp").value }, false);
+  if (r.erreur) return msg("#m-auth", r.erreur, false);
+  msg("#m-auth", "Compte créé. Vous pouvez vous connecter ; la direction doit encore le valider.", true);
+  $("#c-email").value = $("#i-email").value; document.querySelector('[data-auth="connexion"]').click();
+  msg("#m-auth", "Compte créé. Connectez-vous ; la direction doit encore le valider.", true);
+};
+async function fonctionComptes(corps, connecte = true) {
+  const h = { "Content-Type": "application/json", apikey: CONFIG.cle };
+  // a publishable key never goes in Authorization (not a JWT); only a signed-in user's token does
+  if (connecte) { const { data: { session } } = await sb.auth.getSession(); h.Authorization = "Bearer " + session.access_token; }
+  try { const r = await fetch(CONFIG.url + "/functions/v1/comptes", { method: "POST", headers: h, body: JSON.stringify(corps) }); return await r.json(); }
+  catch (e) { return { erreur: "Serveur injoignable (connexion internet ?)." }; }
+}
+$("#deconnexion").onclick = async () => { await sb.auth.signOut(); location.reload(); };
+$("#actualiser").onclick = () => demarrer();
+
+function ecran(n) { document.querySelectorAll(".ecran").forEach(e => e.classList.toggle("on", e.id === "e-" + n)); $("#entete").style.display = n === "auth" ? "none" : ""; }
+
+async function demarrer() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return ecran("auth");
+  const uid = session.user.id;
+  const { data: p, error } = await sb.from("profils").select("*").eq("id", uid).single();
+  if (error || !p) { ecran("auth"); return msg("#m-auth", "Profil introuvable.", false); }
+  const { data: pn } = await sb.from("profil_niveaux").select("niveau_id").eq("profil_id", uid);
+  moi = { ...p, niveaux: (pn || []).map(x => x.niveau_id) };
+  $("#qui").textContent = `${moi.nom || moi.email} · ${ROLES[moi.role]}`;
+  if (moi.role === "EN_ATTENTE") return ecran("attente");
+  const { data: n } = await sb.from("niveaux").select("*").order("ordre");
+  NIV = estDirection() ? (n || []) : (n || []).filter(x => moi.niveaux.includes(x.id));
+  document.querySelectorAll(".dir").forEach(x => x.style.display = estDirection() ? "" : "none");
+  const opts = NIV.map(x => `<option value="${x.id}">${esc(x.code)} · ${esc(x.libelle)}</option>`).join("");
+  $("#s-niveau").innerHTML = opts; $("#p-niveau").innerHTML = opts; $("#v-niveau").innerHTML = `<option value="">Tous</option>` + opts;
+  if (!$("#s-date").value) $("#s-date").value = iso(new Date());
+  ecran("app");
+  if (!NIV.length) msg("#m-saisie", "Aucun niveau attribué à votre compte : demander à la direction.", false);
+}
+
+// ================================================================ navigation
+document.querySelectorAll("#menu button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#menu button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".onglet").forEach(s => s.classList.toggle("on", s.id === "o-" + b.dataset.o));
+  if (b.dataset.o === "parametrage") ouvrirParam();
+  if (b.dataset.o === "comptes") dessinerComptes();
+  if (b.dataset.o === "verification") listerSemaines();
+});
+
+// ================================================================ données d'un niveau
+async function donneesNiveau(nid, forcer) {
+  if (cacheNiveau[nid] && !forcer) return cacheNiveau[nid];
+  const [sem, grp, sts] = await Promise.all([
+    sb.from("semestres").select("*").eq("niveau_id", nid),
+    sb.from("groupes").select("*").eq("niveau_id", nid),
+    sb.from("semaines").select("*").eq("niveau_id", nid)]);
+  for (const r of [sem, grp, sts]) if (r.error) throw r.error;
+  const semIds = sem.data.map(s => s.id);
+  const aff = semIds.length ? await lireTout(() => sb.from("affectations").select("*, modules(intitule), profs(civilite, nom, prenom)").in("semestre_id", semIds)) : [];
+  const affIds = aff.map(a => a.id);
+  let sea = [];
+  for (let i = 0; i < affIds.length; i += 80) {
+    const lot = affIds.slice(i, i + 80);
+    sea = sea.concat(await lireTout(() => sb.from("seances").select("*").in("affectation_id", lot).order("semaine")));
+  }
+  const S = { semestres: sem.data, groupes: grp.data, semaines: sts.data, affectations: aff, seances: sea };
+  S.aff = Object.fromEntries(aff.map(a => [a.id, a]));
+  S.sem = Object.fromEntries(sem.data.map(s => [s.id, s]));
+  S.grp = Object.fromEntries(grp.data.map(g => [g.id, g]));
+  S.bloc = a => `${S.sem[a.semestre_id]?.nom || ""}  ${S.grp[a.groupe_id]?.nom || ""}`.trim();
+  S.ordre = a => [S.sem[a.semestre_id]?.ordre || 0, S.sem[a.semestre_id]?.nom || "", S.grp[a.groupe_id]?.nom || "", libelle(a)];
+  S.cumul = (affId, sem, inclus) => S.seances.filter(x => x.affectation_id === affId && (inclus ? x.semaine <= sem : x.semaine < sem)).reduce((s, x) => s + (+x.heures || 0), 0);
+  cacheNiveau[nid] = S; return S;
+}
+const comparer = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; } return 0; };
+
+// ================================================================ saisie
+const SA = { nid: null, sem: null, type: null, D: null, lignes: [], statut: null, supprimer: [] };
+function verrouille() { return !estDirection() && ["SOUMISE","VERIFIEE"].includes(SA.statut?.statut); }
+
+$("#s-charger").onclick = () => chargerSaisie();
+$("#s-prec").onclick = () => { if ($("#s-date").value) { $("#s-date").value = plus($("#s-date").value, -7); chargerSaisie(); } };
+$("#s-suiv").onclick = () => { if ($("#s-date").value) { $("#s-date").value = plus($("#s-date").value, 7); chargerSaisie(); } };
+
+async function chargerSaisie(forcer = true) {
+  effacer("#m-saisie");
+  const nid = $("#s-niveau").value, n = niveau(nid);
+  if (!n || !$("#s-date").value) return msg("#m-saisie", "Choisir le niveau et une date.", false);
+  const sem = debutSemaine($("#s-date").value, n.type_semaine), fin = finSemaine(sem, n.type_semaine);
+  $("#s-date").value = sem;
+  let D; try { D = await donneesNiveau(nid, forcer); } catch (e) { return msg("#m-saisie", "Chargement impossible : " + e.message, false); }
+  Object.assign(SA, { nid, sem, type: n.type_semaine, D, supprimer: [], statut: D.semaines.find(x => x.semaine === sem) || null });
+  const deja = D.seances.filter(x => x.semaine === sem);
+  SA.lignes = deja.map(x => ({ ...x }));
+  for (const a of D.affectations) {
+    if (deja.some(x => x.affectation_id === a.id)) continue;
+    const s = D.sem[a.semestre_id];
+    if ((s?.date_debut && s.date_debut > fin) || (s?.date_fin && s.date_fin < sem) || (a.date_debut && a.date_debut > fin)) continue;
+    const avant = D.cumul(a.id, sem, false), vol = +a.volume || 0;
+    if (vol && avant >= vol) continue;
+    let h = +a.heures_seance || 3; if (vol && vol - avant < h) h = vol - avant;
+    SA.lignes.push({ affectation_id: a.id, semaine: sem, type: avant ? "COURS" : "PRISE DE CONTACT", heures: h, contenu: "", objectif: "",
+                     obs_prof: "NEANT", obs_classe: "NEANT", actions: "RAS", presents: null, effectif: a.effectif ?? null });
+  }
+  SA.lignes.sort((x, y) => comparer(D.ordre(D.aff[x.affectation_id]), D.ordre(D.aff[y.affectation_id])));
+  dessinerSaisie();
+}
+
+function dessinerSaisie() {
+  const D = SA.D, st = SA.statut?.statut || "BROUILLON", ro = verrouille();
+  $("#s-bandeau").innerHTML = `<div class="bandeau"><b>${esc(niveau(SA.nid).code)} · ${titreSemaine(SA.sem, SA.type)}</b> &nbsp;
+    <span class="statut st-${st}">${STATUTS[st]}</span>
+    ${SA.statut?.commentaire ? `<div style="margin-top:6px"><b>Commentaire de la direction :</b> ${esc(SA.statut.commentaire)}</div>` : ""}
+    ${ro ? `<div style="margin-top:6px;font-size:13px">Semaine ${st === "VERIFIEE" ? "vérifiée" : "soumise"} : lecture seule.</div>` : ""}</div>`;
+  $("#s-enregistrer").style.display = ro ? "none" : "";
+  $("#s-soumettre").style.display = ro || st === "VERIFIEE" ? "none" : "";
+  $("#s-retirer").style.display = !estDirection() && st === "SOUMISE" ? "" : "none";
+  $("#s-verifier").style.display = estDirection() && st !== "VERIFIEE" ? "" : "none";
+  $("#s-renvoyer").style.display = estDirection() && ["SOUMISE","VERIFIEE"].includes(st) ? "" : "none";
+  if (!SA.lignes.length) { $("#s-cartes").innerHTML = `<p class="vide">Aucun module en cours cette semaine. Vérifier « Paramétrage » : semestres (dates), modules attribués, volumes.</p>`; return; }
+  let h = "", prec = "";
+  SA.lignes.forEach((r, i) => {
+    const a = D.aff[r.affectation_id], bloc = D.bloc(a);
+    if (bloc !== prec) { h += `<div class="bloc-titre">${esc(bloc)}</div>`; prec = bloc; }
+    const dis = ro ? "disabled" : "";
+    h += `<div class="carte ${r.type === "ANNULE" ? "annule" : ""}" data-i="${i}">
+      <h3>${esc(libelle(a))}</h3><div class="meta"></div>
+      <div class="grille">
+        <label>Type<select data-f="type" ${dis}>${TYPES.map(t => `<option ${t === r.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label>Heures<input data-f="heures" type="number" min="0" max="12" step="0.5" value="${esc(r.heures)}" ${dis}></label>
+        <label>Présents<input data-f="presents" type="number" min="0" value="${esc(r.presents)}" ${dis}></label>
+        <label>Effectif<input data-f="effectif" type="number" min="0" value="${esc(r.effectif)}" ${dis}></label>
+        <label class="g2">Actions correctives<input data-f="actions" value="${esc(r.actions)}" ${dis}></label>
+        <label class="g3">Contenu du cours<textarea data-f="contenu" ${dis}>${esc(r.contenu)}</textarea></label>
+        <label class="g3">Objectif pédagogique<textarea data-f="objectif" ${dis}>${esc(r.objectif)}</textarea></label>
+        <label class="g3">Observation du prof<input data-f="obs_prof" list="dl-obs" value="${esc(r.obs_prof)}" ${dis}></label>
+        <label class="g3">Observation de la classe<input data-f="obs_classe" list="dl-obs" value="${esc(r.obs_classe)}" ${dis}></label>
+      </div>
+      ${ro ? "" : `<div style="margin-top:8px"><button class="btn del petit" data-retirer="${i}">Pas de cours de ce module cette semaine (retirer)</button></div>`}
+    </div>`;
+  });
+  $("#s-cartes").innerHTML = h;
+  document.querySelectorAll("#s-cartes .carte").forEach(c => majCarte(c));
+  $("#s-cartes").querySelectorAll("[data-f]").forEach(x => x.onchange = () => {
+    const c = x.closest(".carte"), r = SA.lignes[+c.dataset.i], f = x.dataset.f;
+    r[f] = x.type === "number" ? (x.value === "" ? null : +x.value) : x.value.trim().toUpperCase();
+    if (x.type !== "number") x.value = r[f];
+    if (f === "type") {
+      if (r.type === "ANNULE") { r.heures = 0; if (!r.contenu) r.contenu = "COURS ANNULE"; r.presents = null; }
+      return dessinerSaisie();
+    }
+    majCarte(c);
+  });
+  $("#s-cartes").querySelectorAll("[data-retirer]").forEach(b => b.onclick = () => {
+    const r = SA.lignes[+b.dataset.retirer]; if (r.id) SA.supprimer.push(r.id);
+    SA.lignes.splice(+b.dataset.retirer, 1); dessinerSaisie();
+  });
+}
+function problemes(r) {
+  const p = [];
+  if (r.presents != null && r.effectif != null && +r.presents > +r.effectif) p.push("Présents supérieurs à l'effectif");
+  if (r.type !== "ANNULE" && !r.contenu) p.push("Contenu manquant");
+  if (r.type !== "ANNULE" && r.presents == null) p.push("Présents manquants");
+  if (r.type === "ANNULE" && +r.heures > 0) p.push("Cours annulé : 0 heure");
+  return p;
+}
+function majCarte(c) {
+  const r = SA.lignes[+c.dataset.i], a = SA.D.aff[r.affectation_id];
+  const avant = SA.D.cumul(r.affectation_id, SA.sem, false), apres = avant + (r.type === "ANNULE" ? 0 : (+r.heures || 0));
+  const taux = r.presents != null && +r.effectif ? Math.round(100 * r.presents / r.effectif) + " %" : "-";
+  c.querySelector(".meta").innerHTML = `Cumul avant : <b>${avant} H</b> · après : <b>${apres} H</b> / ${esc(a.volume)} H prévues · Présence : <b>${taux}</b>`;
+  const pb = problemes(r); c.classList.toggle("bad", pb.length > 0);
+  let al = c.querySelector(".alerte");
+  if (pb.length && !al) { al = document.createElement("div"); al.className = "alerte"; c.querySelector(".grille").after(al); }
+  if (al) { if (pb.length) al.textContent = pb.join(" · "); else al.remove(); }
+}
+
+async function enregistrerSaisie(silencieux) {
+  if (!SA.D) return false;
+  const bad = SA.lignes.filter(r => r.presents != null && r.effectif != null && +r.presents > +r.effectif);
+  if (bad.length) { msg("#m-saisie", "À corriger : présents supérieurs à l'effectif.", false); return false; }
+  const champs = ["affectation_id","semaine","type","heures","contenu","objectif","obs_prof","obs_classe","actions","presents","effectif"];
+  const lignes = SA.lignes.map(r => { const o = {}; champs.forEach(f => o[f] = r[f]); if (o.type === "ANNULE") o.heures = 0; o.heures = +o.heures || 0; return o; });
+  if (lignes.length) {
+    const { error } = await sb.from("seances").upsert(lignes, { onConflict: "affectation_id,semaine" });
+    if (error) { msg("#m-saisie", "Enregistrement refusé : " + error.message, false); return false; }
+  }
+  if (SA.supprimer.length) {
+    const { error } = await sb.from("seances").delete().in("id", SA.supprimer);
+    if (error) { msg("#m-saisie", "Suppression refusée : " + error.message, false); return false; }
+  }
+  if (!SA.statut) await sb.from("semaines").upsert({ niveau_id: SA.nid, semaine: SA.sem, statut: "BROUILLON" }, { onConflict: "niveau_id,semaine" });
+  await chargerSaisie(true);
+  const manques = SA.lignes.filter(r => problemes(r).length).length;
+  if (!silencieux) msg("#m-saisie", "Semaine enregistrée." + (manques ? ` ${manques} ligne(s) encore incomplète(s).` : ""), !manques);
+  return true;
+}
+async function changerStatut(statut, commentaire) {
+  const ligne = { niveau_id: SA.nid, semaine: SA.sem, statut };
+  if (commentaire !== undefined) ligne.commentaire = commentaire;
+  const { error } = await sb.from("semaines").upsert(ligne, { onConflict: "niveau_id,semaine" });
+  if (error) { msg("#m-saisie", "Refusé : " + error.message, false); return false; }
+  await chargerSaisie(true); return true;
+}
+$("#s-enregistrer").onclick = () => enregistrerSaisie(false);
+$("#s-soumettre").onclick = async () => {
+  if (!(await enregistrerSaisie(true))) return;
+  const manques = SA.lignes.filter(r => problemes(r).length).length;
+  if (manques && !confirm(`${manques} ligne(s) incomplète(s). Soumettre quand même ?`)) return;
+  if (await changerStatut("SOUMISE")) msg("#m-saisie", "Semaine soumise à la direction.", true);
+};
+$("#s-retirer").onclick = async () => { if (await changerStatut("BROUILLON")) msg("#m-saisie", "Soumission retirée : la semaine est de nouveau modifiable.", true); };
+$("#s-verifier").onclick = async () => { if (await enregistrerSaisie(true) && await changerStatut("VERIFIEE", "")) msg("#m-saisie", "Semaine marquée vérifiée.", true); };
+$("#s-renvoyer").onclick = async () => {
+  const c = prompt("Commentaire pour l'assistant (ce qu'il faut corriger) :"); if (c === null) return;
+  if (await changerStatut("A_CORRIGER", c.trim())) msg("#m-saisie", "Semaine renvoyée pour correction.", true);
+};
+$("#s-exporter").onclick = async () => {
+  if (!SA.D) return;
+  if (!verrouille() && !(await enregistrerSaisie(true))) return;
+  const wb = new ExcelJS.Workbook(); feuilleSemaine(wb, SA.nid, SA.sem, SA.D, "");
+  await telecharger(wb, nomOnglet(SA.sem, SA.type, niveau(SA.nid).code + " ") + ".xlsx");
+  msg("#m-saisie", "Tableau exporté (dossier Téléchargements).", true);
+};
+
+// ================================================================ export Excel (présentation des tableaux habituels)
+function feuilleSemaine(wb, nid, sem, D, prefixe) {
+  const n = niveau(nid), lignes = D.seances.filter(x => x.semaine === sem && D.aff[x.affectation_id]);
+  let nom = nomOnglet(sem, n.type_semaine, prefixe), k = 2;
+  while (wb.getWorksheet(nom)) nom = nom.slice(0, 28) + " " + k++;
+  const ws = wb.addWorksheet(nom, { pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 }, views: [{ showGridLines: false }] });
+  [72.4, 76, 50.6, 24.1, 17.1, 12.3, 11.4, 14.9].forEach((w, i) => ws.getColumn(i + 1).width = w);
+  const jaune = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFF00" } }, vert = { type: "pattern", pattern: "solid", fgColor: { argb: "FF00B050" } };
+  const med = { style: "medium" }, cadre = { top: med, left: med, bottom: med, right: med };
+  const police = (sz, b) => ({ name: "Calibri", size: sz, bold: !!b });
+  const bandeau = (r, t, fill, sz, haut) => {
+    ws.mergeCells(r, 1, r, 8); const c = ws.getCell(r, 1);
+    c.value = t; c.font = police(sz, true); c.fill = fill; c.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+    for (let i = 1; i <= 8; i++) ws.getCell(r, i).border = cadre;
+    ws.getRow(r).height = haut;
+  };
+  bandeau(1, titreSemaine(sem, n.type_semaine, false), jaune, 22, 29.25);
+  const ENT = ["Profs/Modules","Contenu du Cours","Objectif Pédagogique","Observation du Prof","Observation de la Classe","Actions Correctives","Cumul d'Heures","Taux de Présence"];
+  const blocs = [...new Set(lignes.map(x => D.aff[x.affectation_id]).sort((a, b) => comparer(D.ordre(a), D.ordre(b))).map(a => D.bloc(a)))];
+  let r = 5;
+  for (const bloc of blocs) {
+    const lb = lignes.filter(x => D.bloc(D.aff[x.affectation_id]) === bloc).sort((x, y) => comparer(D.ordre(D.aff[x.affectation_id]), D.ordre(D.aff[y.affectation_id])));
+    bandeau(r, bloc, vert, 24, 32.25); r += 3;
+    ENT.forEach((t, i) => { const c = ws.getCell(r, i + 1); c.value = t; c.font = police(12, true); c.fill = jaune; c.border = cadre; c.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; });
+    ws.getRow(r).height = 32.25;
+    for (const x of lb) {
+      r++;
+      const a = D.aff[x.affectation_id];
+      const pres = x.type !== "ANNULE" && x.presents != null ? `${x.presents} SUR ${x.effectif ?? ""}`.trim() : "";
+      const vals = [libelle(a), x.contenu, x.objectif, x.obs_prof, x.obs_classe, x.actions, `${D.cumul(a.id, sem, true)}H`, pres];
+      vals.forEach((v, i) => {
+        const c = ws.getCell(r, i + 1); c.value = v || null; c.font = police(12); c.border = cadre;
+        c.alignment = { vertical: "middle", wrapText: true, horizontal: i >= 6 ? "center" : "left" }; if (i === 6) c.fill = jaune;
+      });
+      ws.getRow(r).height = Math.max(19.5, 16 * Math.max(1, ...vals.map((v, i) => Math.ceil(String(v || "").length / [62, 65, 43, 20, 14, 10, 9, 12][i]))) + 2);
+    }
+    r += 3;
+  }
+  if (!blocs.length) ws.getCell(5, 1).value = "Aucune séance enregistrée pour cette semaine.";
+  return ws;
+}
+async function telecharger(wb, nom) {
+  const buf = await wb.xlsx.writeBuffer();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  a.download = nom; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
+// ================================================================ vérification (direction)
+let LISTE = [];
+$("#v-charger").onclick = () => listerSemaines();
+async function listerSemaines() {
+  effacer("#m-verif");
+  const ids = $("#v-niveau").value ? [$("#v-niveau").value] : NIV.map(n => n.id), filtre = $("#v-statut").value;
+  LISTE = [];
+  try {
+    for (const nid of ids) {
+      const D = await donneesNiveau(nid, true), sems = new Set([...D.seances.map(x => x.semaine), ...D.semaines.map(x => x.semaine)]);
+      for (const s of sems) {
+        const st = D.semaines.find(x => x.semaine === s);
+        const statut = st?.statut || "BROUILLON";
+        if (filtre && statut !== filtre) continue;
+        LISTE.push({ nid, s, statut, st, n: D.seances.filter(x => x.semaine === s).length, ann: D.seances.filter(x => x.semaine === s && x.type === "ANNULE").length });
+      }
+    }
+  } catch (e) { return msg("#m-verif", "Chargement impossible : " + e.message, false); }
+  LISTE.sort((a, b) => (b.s.localeCompare(a.s)) || (niveau(a.nid).ordre - niveau(b.nid).ordre));
+  if (!LISTE.length) { $("#v-liste").innerHTML = `<p class="vide">Aucune semaine.</p>`; return; }
+  $("#v-liste").innerHTML = `<table><tr><th>Niveau</th><th>Semaine</th><th>Statut</th><th>Lignes</th><th>Annulés</th><th>Soumise le</th><th></th></tr>` +
+    LISTE.map((x, i) => `<tr><td>${esc(niveau(x.nid).code)}</td><td>${titreSemaine(x.s, niveau(x.nid).type_semaine)}</td>
+      <td><span class="statut st-${x.statut}">${STATUTS[x.statut]}</span>${x.st?.commentaire ? `<div style="font-size:12px">${esc(x.st.commentaire)}</div>` : ""}</td>
+      <td>${x.n}</td><td>${x.ann}</td><td>${x.st?.soumise_le ? new Date(x.st.soumise_le).toLocaleDateString("fr-FR") : ""}</td>
+      <td style="white-space:nowrap"><button class="btn sec petit" data-ouvrir="${i}">Ouvrir</button> <button class="btn sec petit" data-dl="${i}">Excel</button>
+      ${x.statut !== "VERIFIEE" ? `<button class="btn petit" data-ok="${i}">Vérifiée</button>` : ""}
+      ${["SOUMISE","VERIFIEE"].includes(x.statut) ? `<button class="btn del petit" data-ko="${i}">Renvoyer</button>` : ""}</td></tr>`).join("") + `</table>`;
+  const l = $("#v-liste");
+  l.querySelectorAll("[data-ouvrir]").forEach(b => b.onclick = () => { const x = LISTE[+b.dataset.ouvrir]; $("#s-niveau").value = x.nid; $("#s-date").value = x.s; document.querySelector('#menu [data-o="saisie"]').click(); chargerSaisie(); });
+  l.querySelectorAll("[data-dl]").forEach(b => b.onclick = async () => { const x = LISTE[+b.dataset.dl], n = niveau(x.nid); const wb = new ExcelJS.Workbook(); feuilleSemaine(wb, x.nid, x.s, cacheNiveau[x.nid], ""); await telecharger(wb, nomOnglet(x.s, n.type_semaine, n.code + " ") + ".xlsx"); });
+  const statuer = async (x, statut, commentaire) => {
+    const { error } = await sb.from("semaines").upsert({ niveau_id: x.nid, semaine: x.s, statut, commentaire }, { onConflict: "niveau_id,semaine" });
+    if (error) return msg("#m-verif", "Refusé : " + error.message, false);
+    await listerSemaines(); msg("#m-verif", statut === "VERIFIEE" ? "Semaine vérifiée." : "Semaine renvoyée pour correction.", true);
+  };
+  l.querySelectorAll("[data-ok]").forEach(b => b.onclick = () => statuer(LISTE[+b.dataset.ok], "VERIFIEE", ""));
+  l.querySelectorAll("[data-ko]").forEach(b => b.onclick = () => { const c = prompt("Commentaire pour l'assistant :"); if (c !== null) statuer(LISTE[+b.dataset.ko], "A_CORRIGER", c.trim()); });
+}
+$("#v-tout").onclick = async () => {
+  if (!LISTE.length) return msg("#m-verif", "Afficher d'abord une liste.", false);
+  const wb = new ExcelJS.Workbook();
+  [...LISTE].sort((a, b) => (niveau(a.nid).ordre - niveau(b.nid).ordre) || a.s.localeCompare(b.s))
+    .forEach(x => feuilleSemaine(wb, x.nid, x.s, cacheNiveau[x.nid], niveau(x.nid).code + " "));
+  await telecharger(wb, "SUIVI DES COURS " + new Date().toISOString().slice(0, 10) + ".xlsx");
+  msg("#m-verif", `${LISTE.length} semaine(s) téléchargée(s) dans un seul fichier (un onglet par semaine).`, true);
+};
+
+// ================================================================ comptes (direction)
+async function dessinerComptes() {
+  effacer("#m-comptes");
+  const [p, pn, nv] = await Promise.all([sb.from("profils").select("*").order("created_at"), sb.from("profil_niveaux").select("*"), sb.from("niveaux").select("*").order("ordre")]);
+  if (p.error) return msg("#m-comptes", p.error.message, false);
+  const niv = nv.data || [];
+  $("#c-liste").innerHTML = `<table><tr><th>Nom</th><th>E-mail</th><th>Rôle</th><th>Niveaux (assistant)</th><th>Inscrit le</th><th></th></tr>` +
+    p.data.map(u => `<tr data-u="${u.id}"><td><input data-c="nom" value="${esc(u.nom)}"></td><td>${esc(u.email)}</td>
+      <td><select data-c="role" ${u.id === moi.id ? "disabled" : ""}>${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === u.role ? "selected" : ""}>${v}</option>`).join("")}</select></td>
+      <td>${niv.map(n => `<label class="chk"><input type="checkbox" data-n="${n.id}" ${pn.data.some(x => x.profil_id === u.id && x.niveau_id === n.id) ? "checked" : ""}>${esc(n.code)}</label>`).join("")}</td>
+      <td>${new Date(u.created_at).toLocaleDateString("fr-FR")}</td>
+      <td style="white-space:nowrap"><button class="btn petit" data-enr>Enregistrer</button> <button class="btn sec petit" data-mdp>Mot de passe</button>
+      ${u.id === moi.id ? "" : `<button class="btn del petit" data-sup>Supprimer</button>`}</td></tr>`).join("") + `</table>`;
+  $("#c-liste").querySelectorAll("tr[data-u]").forEach(tr => {
+    const id = tr.dataset.u;
+    tr.querySelector("[data-enr]").onclick = async () => {
+      const maj = { nom: tr.querySelector('[data-c="nom"]').value.trim() };
+      if (id !== moi.id) maj.role = tr.querySelector('[data-c="role"]').value;
+      let { error } = await sb.from("profils").update(maj).eq("id", id);
+      if (!error) ({ error } = await sb.from("profil_niveaux").delete().eq("profil_id", id));
+      const coches = [...tr.querySelectorAll("[data-n]:checked")].map(c => ({ profil_id: id, niveau_id: c.dataset.n }));
+      if (!error && coches.length) ({ error } = await sb.from("profil_niveaux").insert(coches));
+      if (error) return msg("#m-comptes", "Refusé : " + error.message, false);
+      msg("#m-comptes", "Compte enregistré.", true);
+    };
+    tr.querySelector("[data-mdp]").onclick = async () => {
+      const m = prompt("Nouveau mot de passe provisoire (8 caractères minimum) :"); if (!m) return;
+      const r = await fonctionComptes({ action: "reinitialiser", user_id: id, password: m });
+      msg("#m-comptes", r.erreur || "Mot de passe changé : le communiquer à la personne.", !r.erreur);
+    };
+    const sup = tr.querySelector("[data-sup]");
+    if (sup) sup.onclick = async () => {
+      if (!confirm("Supprimer définitivement ce compte ? Les séances saisies sont conservées.")) return;
+      const r = await fonctionComptes({ action: "supprimer", user_id: id });
+      if (r.erreur) return msg("#m-comptes", r.erreur, false);
+      dessinerComptes(); msg("#m-comptes", "Compte supprimé.", true);
+    };
+  });
+}
+
+// ================================================================ paramétrage
+let PO = "attributions";
+document.querySelectorAll("#p-sous button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#p-sous button").forEach(x => x.classList.toggle("on", x === b)); PO = b.dataset.p; ouvrirParam();
+});
+$("#p-niveau").onchange = () => ouvrirParam();
+$("#p-semestre").onchange = () => ouvrirParam(false);
+
+async function ouvrirParam(majSemestres = true) {
+  effacer("#m-param");
+  const nid = $("#p-niveau").value;
+  $("#p-l-niveau").style.display = ["semestres","groupes","attributions"].includes(PO) ? "" : "none";
+  $("#p-l-semestre").style.display = PO === "attributions" ? "" : "none";
+  const aide = {
+    attributions: "Pour le semestre choisi : chaque ligne attribue un module à un professeur pour un groupe (filières, volume horaire, heures par séance, effectif, date de début).",
+    semestres: "Créer les semestres du niveau (ex. TRONC COMMUN, SEMESTRE 1) avec leurs dates. L'ordre fixe l'ordre des blocs dans le tableau.",
+    groupes: "Créer les groupes du niveau (ex. GROUPE A-C, GROUPE D).",
+    profs: "Liste des professeurs (commune à tous les niveaux).",
+    modules: "Liste des modules (commune à tous les niveaux) avec leur volume horaire habituel.",
+    niveaux: "Niveaux d'étude. Semaine LUN-SAM (Licence) ou SAM-DIM (Master).",
+  };
+  $("#p-aide").textContent = aide[PO];
+  if (PO === "attributions" && majSemestres) {
+    const { data } = await sb.from("semestres").select("*").eq("niveau_id", nid).order("annee", { ascending: false }).order("ordre");
+    $("#p-semestre").innerHTML = (data || []).map(s => `<option value="${s.id}">${esc(s.annee)} · ${esc(s.nom)}</option>`).join("") || `<option value="">(créer d'abord un semestre)</option>`;
+  }
+  const lst = async (t, cols, ord) => { const { data } = await sb.from(t).select(cols).order(ord); return data || []; };
+  if (PO === "niveaux") return editeur({ table: "niveaux", ordre: "ordre", cols: [
+      { f: "code", l: "Code (L1, M2...)" }, { f: "libelle", l: "Libellé" },
+      { f: "type_semaine", l: "Semaine", type: "select", options: [["LUN-SAM","Lundi au samedi"],["SAM-DIM","Samedi et dimanche"]] },
+      { f: "ordre", l: "Ordre", type: "number" }], defauts: () => ({ type_semaine: "LUN-SAM", ordre: 9 }), apres: () => demarrer() });
+  if (PO === "profs") return editeur({ table: "profs", ordre: "nom", cols: [
+      { f: "civilite", l: "Civilité", type: "select", options: ["M.","Mme","Mlle","Dr","Pr"].map(x => [x, x]) },
+      { f: "nom", l: "Nom" }, { f: "prenom", l: "Prénom" }, { f: "telephone", l: "Téléphone" }, { f: "actif", l: "Actif", type: "check" }],
+      defauts: () => ({ civilite: "M.", actif: true }) });
+  if (PO === "modules") return editeur({ table: "modules", ordre: "intitule", cols: [{ f: "intitule", l: "Intitulé du module" }, { f: "volume_defaut", l: "Volume habituel (H)", type: "number" }], defauts: () => ({ volume_defaut: 20 }) });
+  if (!nid) return $("#p-table").innerHTML = `<p class="vide">Aucun niveau.</p>`;
+  if (PO === "semestres") return editeur({ table: "semestres", ordre: "ordre", filtre: ["niveau_id", nid], cols: [
+      { f: "annee", l: "Année (2026-2027)" }, { f: "nom", l: "Nom", liste: "dl-semestre" }, { f: "date_debut", l: "Début", type: "date" },
+      { f: "date_fin", l: "Fin", type: "date" }, { f: "ordre", l: "Ordre", type: "number" }],
+      defauts: () => ({ annee: anneeScolaire(), ordre: 1 }) });
+  if (PO === "groupes") return editeur({ table: "groupes", ordre: "nom", filtre: ["niveau_id", nid], cols: [{ f: "nom", l: "Nom du groupe (ex. GROUPE A-C)" }] });
+  const sid = $("#p-semestre").value;
+  if (!sid) return $("#p-table").innerHTML = `<p class="vide">Créer d'abord un semestre pour ce niveau (onglet Semestres).</p>`;
+  const [groupes, modules, profs] = await Promise.all([
+    (async () => (await sb.from("groupes").select("id, nom").eq("niveau_id", nid).order("nom")).data || [])(),
+    lst("modules", "id, intitule, volume_defaut", "intitule"), lst("profs", "id, civilite, nom, prenom, actif", "nom")]);
+  if (!groupes.length) return $("#p-table").innerHTML = `<p class="vide">Créer d'abord un groupe pour ce niveau (onglet Groupes).</p>`;
+  return editeur({ table: "affectations", ordre: "filieres", filtre: ["semestre_id", sid], cols: [
+    { f: "groupe_id", l: "Groupe", type: "select", options: groupes.map(g => [g.id, g.nom]) },
+    { f: "prof_id", l: "Professeur", type: "select", options: profs.filter(p => p.actif).map(p => [p.id, `${p.civilite} ${p.nom} ${p.prenom}`.trim()]) },
+    { f: "module_id", l: "Module", type: "select", options: modules.map(m => [m.id, m.intitule]), auChange: (r, v) => { const m = modules.find(x => x.id === v); if (m && !r.id) r.volume = m.volume_defaut; } },
+    { f: "filieres", l: "Filières (ex. TL - CI)" }, { f: "volume", l: "Volume (H)", type: "number" },
+    { f: "heures_seance", l: "H / séance", type: "number" }, { f: "effectif", l: "Effectif", type: "number" }, { f: "date_debut", l: "Début", type: "date" }],
+    defauts: () => ({ groupe_id: groupes[0].id, volume: 20, heures_seance: 3 }), vide: !profs.length || !modules.length ? "Ajouter d'abord des professeurs et des modules (onglets Professeurs et Modules)." : "",
+    apres: () => { delete cacheNiveau[nid]; } });
+}
+function anneeScolaire() { const d = new Date(), y = d.getFullYear(); return d.getMonth() >= 8 ? `${y}-${y + 1}` : `${y - 1}-${y}`; }
+
+// generic editable table: load, add, edit, save (upsert), delete
+async function editeur(cfg) {
+  let q = sb.from(cfg.table).select("*"); if (cfg.filtre) q = q.eq(cfg.filtre[0], cfg.filtre[1]);
+  const { data, error } = await q.order(cfg.ordre);
+  if (error) return msg("#m-param", error.message, false);
+  const lignes = data.map(x => ({ ...x }));
+  const champ = (c, r, i) => {
+    const v = r[c.f];
+    if (c.type === "select") return `<select data-i="${i}" data-f="${c.f}"><option value=""></option>${c.options.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+    if (c.type === "check") return `<input type="checkbox" data-i="${i}" data-f="${c.f}" ${v ? "checked" : ""} style="width:auto">`;
+    return `<input data-i="${i}" data-f="${c.f}" type="${c.type || "text"}" ${c.liste ? `list="${c.liste}"` : ""} value="${esc(v)}">`;
+  };
+  const dessiner = () => {
+    $("#p-table").innerHTML = (cfg.vide ? `<p class="vide">${esc(cfg.vide)}</p>` : "") + `<div class="scroll"><table><tr>${cfg.cols.map(c => `<th>${esc(c.l)}</th>`).join("")}<th></th></tr>` +
+      (lignes.length ? lignes.map((r, i) => `<tr>${cfg.cols.map(c => `<td>${champ(c, r, i)}</td>`).join("")}<td><button class="btn del petit" data-sup="${i}" title="Supprimer">×</button></td></tr>`).join("")
+                     : `<tr><td colspan="${cfg.cols.length + 1}" class="vide">Aucune ligne.</td></tr>`) +
+      `</table></div><div class="row" style="margin-top:10px"><button class="btn sec" id="p-ajout">Ajouter une ligne</button><button class="btn" id="p-enr">Enregistrer</button></div>`;
+    $("#p-table").querySelectorAll("[data-f]").forEach(x => x.onchange = () => {
+      const r = lignes[+x.dataset.i], c = cfg.cols.find(c => c.f === x.dataset.f);
+      r[c.f] = c.type === "check" ? x.checked : c.type === "number" ? (x.value === "" ? null : +x.value) : (x.value === "" ? null : (c.type === "select" || c.type === "date" ? x.value : x.value.trim().toUpperCase()));
+      if (c.type !== "select" && c.type !== "check" && c.type !== "date" && c.type !== "number") x.value = r[c.f] ?? "";
+      r._modifie = true;
+      if (c.auChange) { c.auChange(r, x.value); dessiner(); }
+    });
+    $("#p-table").querySelectorAll("[data-sup]").forEach(b => b.onclick = async () => {
+      const r = lignes[+b.dataset.sup];
+      if (r.id) {
+        if (!confirm("Supprimer cette ligne ?")) return;
+        const { error } = await sb.from(cfg.table).delete().eq("id", r.id);
+        if (error) return msg("#m-param", "Suppression refusée : " + (error.code === "23503" ? "cette ligne est utilisée ailleurs." : error.message), false);
+      }
+      lignes.splice(+b.dataset.sup, 1); dessiner(); cfg.apres?.();
+    });
+    $("#p-ajout").onclick = () => { lignes.push({ ...(cfg.defauts?.() || {}), ...(cfg.filtre ? { [cfg.filtre[0]]: cfg.filtre[1] } : {}), _modifie: true }); dessiner(); };
+    $("#p-enr").onclick = async () => {
+      const aEnr = lignes.filter(r => r._modifie).map(r => { const o = { ...r }; delete o._modifie; if (!o.id) delete o.id; return o; });
+      if (!aEnr.length) return msg("#m-param", "Rien à enregistrer.", true);
+      for (const o of aEnr) {
+        const { error } = o.id ? await sb.from(cfg.table).update(o).eq("id", o.id) : await sb.from(cfg.table).insert(o);
+        if (error) return msg("#m-param", "Enregistrement refusé : " + (error.code === "23505" ? "doublon (cette ligne existe déjà)." : error.code === "23502" ? "une case obligatoire est vide." : error.message), false);
+      }
+      msg("#m-param", "Enregistré.", true); cfg.apres?.(); editeur(cfg);
+    };
+  };
+  dessiner();
+}
+
+// ================================================================ démarrage
+demarrer();
+</script>
+</body>
+</html>
