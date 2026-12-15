@@ -546,6 +546,14 @@ async function exporterTableau(nid, D, annee) {
   return { nom, n: sems.length };
 }
 const anneeDebut = a => (parseInt(a) || new Date().getFullYear()) + "-10-01";
+// ENSUP logo, taken from the page style (already embedded once), added once per workbook
+function logoExcel(wb) {
+  if (wb._logo === undefined) {
+    const m = getComputedStyle(document.querySelector(".logo")).backgroundImage.match(/base64,([^"')]+)/);
+    wb._logo = m ? wb.addImage({ base64: m[1], extension: "jpeg" }) : null;
+  }
+  return wb._logo;
+}
 function feuilleSemaine(wb, nid, sem, D, prefixe, annee) {
   const n = niveau(nid), lignes = D.seances.filter(x => x.semaine === sem && D.aff[x.affectation_id] && (!annee || D.sem[D.aff[x.affectation_id].semestre_id]?.annee === annee));
   let nom = nomOnglet(sem, n.type_semaine, prefixe), k = 2;
@@ -562,6 +570,8 @@ function feuilleSemaine(wb, nid, sem, D, prefixe, annee) {
     ws.getRow(r).height = haut;
   };
   bandeau(1, titreSemaine(sem, n.type_semaine, false), jaune, 22, 29.25);
+  const logo = logoExcel(wb);   // rows 2-4 are empty in the model: logo top left, 190 x 60 px
+  if (logo !== null) { [2, 3, 4].forEach(i => ws.getRow(i).height = 18); ws.addImage(logo, { tl: { col: 0.04, row: 1.1 }, ext: { width: 190, height: 60 }, editAs: "oneCell" }); }
   const ENT = ["Profs/Modules","Contenu du Cours","Objectif Pédagogique","Observation du Prof","Observation de la Classe","Actions Correctives","Cumul d'Heures","Taux de Présence"];
   const blocs = [...new Set(lignes.map(x => D.aff[x.affectation_id]).sort((a, b) => comparer(D.ordre(a), D.ordre(b))).map(a => D.bloc(a)))];
   let r = 5;
