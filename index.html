@@ -394,11 +394,17 @@ async function chargerSaisie(forcer = true) {
     const avant = D.cumul(a.id, sem, false), vol = +a.volume || 0;
     if (vol && avant >= vol) continue;
     let h = +a.heures_seance || 3; if (vol && vol - avant < h) h = vol - avant;
-    SA.lignes.push({ affectation_id: a.id, semaine: sem, type: avant ? "COURS" : "PRISE DE CONTACT", heures: h, contenu: "", objectif: "",
+    SA.lignes.push({ affectation_id: a.id, semaine: sem, seance: 1, type: avant ? "COURS" : "PRISE DE CONTACT", heures: h, contenu: "", objectif: "",
                      obs_prof: "NEANT", obs_classe: "NEANT", actions: "RAS", presents: null, effectif: a.effectif ?? null });
   }
-  SA.lignes.sort((x, y) => comparer(D.ordre(D.aff[x.affectation_id]), D.ordre(D.aff[y.affectation_id])));
+  SA.lignes.sort((x, y) => comparer(ordreSeance(D, x), ordreSeance(D, y)));
   dessinerSaisie();
+}
+// module order, then session number within the week (catch-up sessions right under the usual one)
+function ordreSeance(D, x) { return [...D.ordre(D.aff[x.affectation_id]), x.seance || 1]; }
+function nouvelleSeance(r, a) {
+  return { affectation_id: r.affectation_id, semaine: SA.sem, seance: (r.seance || 1) + 1, type: "RATTRAPAGE", heures: +a.heures_seance || 3, contenu: "", objectif: "",
+           obs_prof: "NEANT", obs_classe: "NEANT", actions: "RAS", presents: null, effectif: r.effectif ?? a.effectif ?? null };
 }
 
 function dessinerSaisie() {
@@ -415,11 +421,12 @@ function dessinerSaisie() {
   if (!SA.lignes.length) { $("#s-cartes").innerHTML = `<p class="vide">Aucun module en cours cette semaine. Vérifier « Paramétrage » : semestres (dates), modules attribués, volumes.</p>`; return; }
   let h = "", prec = "";
   SA.lignes.forEach((r, i) => {
-    const a = D.aff[r.affectation_id], bloc = D.bloc(a);
+    const a = D.aff[r.affectation_id], bloc = D.bloc(a), memes = SA.lignes.filter(x => x.affectation_id === r.affectation_id);
+    const num = memes.indexOf(r) + 1, dernier = num === memes.length, plusieurs = memes.length > 1;   // shown number = rank in the week, stored number only orders
     if (bloc !== prec) { h += `<div class="bloc-titre">${esc(bloc)}</div>`; prec = bloc; }
     const dis = ro ? "disabled" : "";
     h += `<div class="carte ${SANS_COURS(r.type) ? "annule" : ""}" data-i="${i}">
-      <h3>${esc(libelle(a))}</h3><div class="meta"></div>
+      <h3>${esc(libelle(a))}${num > 1 ? ` <span style="color:var(--rouge)">· séance ${num} de la semaine</span>` : ""}</h3><div class="meta"></div>
       <div class="grille">
         <label>Type<select data-f="type" ${dis}>${TYPES.map(t => `<option ${t === r.type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <label>Heures<input data-f="heures" type="number" min="0" max="12" step="0.5" value="${esc(r.heures)}" ${dis}></label>
@@ -431,7 +438,10 @@ function dessinerSaisie() {
         <label class="g3">Observation du prof<input data-f="obs_prof" list="dl-obs" value="${esc(r.obs_prof)}" ${dis}></label>
         <label class="g3">Observation de la classe<input data-f="obs_classe" list="dl-obs" value="${esc(r.obs_classe)}" ${dis}></label>
       </div>
-      ${ro ? "" : `<div class="row" style="margin-top:10px">${r.type === "DEPROGRAMME" ? "" : `<button class="btn sec petit" data-deprog="${i}">Cours déprogrammé cette semaine</button>`}<button class="btn del petit" data-retirer="${i}">Module absent de cette semaine (retirer)</button></div>`}
+      ${ro ? "" : `<div class="row" style="margin-top:10px">
+        ${dernier && !SANS_COURS(r.type) && (r.seance || 1) < 6 ? `<button class="btn sec petit" data-ratt="${i}">Ajouter une séance de rattrapage cette semaine</button>` : ""}
+        ${r.type === "DEPROGRAMME" || plusieurs ? "" : `<button class="btn sec petit" data-deprog="${i}">Cours déprogrammé cette semaine</button>`}
+        <button class="btn del petit" data-retirer="${i}">${(r.seance || 1) > 1 ? "Supprimer cette séance" : "Module absent de cette semaine (retirer)"}</button></div>`}
     </div>`;
   });
   $("#s-cartes").innerHTML = h;
@@ -445,12 +455,17 @@ function dessinerSaisie() {
       else if (SANS_COURS(ancien)) reprendreCours(r);
       return dessinerSaisie();
     }
-    majCarte(c);
+    document.querySelectorAll("#s-cartes .carte").forEach(majCarte);
   });
   $("#s-cartes").querySelectorAll("[data-deprog]").forEach(b => b.onclick = () => { sansCours(SA.lignes[+b.dataset.deprog], "DEPROGRAMME"); dessinerSaisie(); });
+  $("#s-cartes").querySelectorAll("[data-ratt]").forEach(b => b.onclick = () => {
+    const i = +b.dataset.ratt, r = SA.lignes[i]; SA.lignes.splice(i + 1, 0, nouvelleSeance(r, SA.D.aff[r.affectation_id])); dessinerSaisie();
+  });
+  // a catch-up session alone, or the whole module (all its sessions) when it is absent this week
   $("#s-cartes").querySelectorAll("[data-retirer]").forEach(b => b.onclick = () => {
-    const r = SA.lignes[+b.dataset.retirer]; if (r.id) SA.supprimer.push(r.id);
-    SA.lignes.splice(+b.dataset.retirer, 1); dessinerSaisie();
+    const r = SA.lignes[+b.dataset.retirer], out = (r.seance || 1) > 1 ? [r] : SA.lignes.filter(x => x.affectation_id === r.affectation_id);
+    out.forEach(x => { if (x.id) SA.supprimer.push(x.id); });
+    SA.lignes = SA.lignes.filter(x => !out.includes(x)); dessinerSaisie();
   });
 }
 // cancelled or deprogrammed: no hour, no attendance, the model only keeps the label and the cumul
@@ -474,7 +489,7 @@ function problemes(r) {
 }
 function majCarte(c) {
   const r = SA.lignes[+c.dataset.i], a = SA.D.aff[r.affectation_id];
-  const avant = SA.D.cumul(r.affectation_id, SA.sem, false), apres = avant + (SANS_COURS(r.type) ? 0 : (+r.heures || 0));
+  const avant = SA.D.cumul(r.affectation_id, SA.sem, false) + SA.lignes.filter(x => x.affectation_id === r.affectation_id && (x.seance || 1) < (r.seance || 1) && !SANS_COURS(x.type)).reduce((s, x) => s + (+x.heures || 0), 0), apres = avant + (SANS_COURS(r.type) ? 0 : (+r.heures || 0));
   const taux = r.presents != null && +r.effectif ? Math.round(100 * r.presents / r.effectif) + " %" : "-";
   c.querySelector(".meta").innerHTML = (SANS_COURS(r.type) ? `<b style="color:var(--rouge)">${TEXTE_SANS[r.type]} cette semaine, cumul maintenu.</b><br>` : "") + `Cumul avant : <b>${avant} H</b> · après : <b>${apres} H</b> / ${esc(a.volume)} H prévues · Présence : <b>${taux}</b>`;
   const pb = problemes(r); c.classList.toggle("bad", pb.length > 0);
@@ -487,15 +502,16 @@ async function enregistrerSaisie(silencieux) {
   if (!SA.D) return false;
   const bad = SA.lignes.filter(r => r.presents != null && r.effectif != null && +r.presents > +r.effectif);
   if (bad.length) { msg("#m-saisie", "À corriger : présents supérieurs à l'effectif.", false); return false; }
-  const champs = ["affectation_id","semaine","type","heures","contenu","objectif","obs_prof","obs_classe","actions","presents","effectif"];
-  const lignes = SA.lignes.map(r => { const o = {}; champs.forEach(f => o[f] = r[f]); if (SANS_COURS(o.type)) { o.heures = 0; o.presents = null; } o.heures = +o.heures || 0; return o; });
-  if (lignes.length) {
-    const { error } = await sb.from("seances").upsert(lignes, { onConflict: "affectation_id,semaine" });
-    if (error) { msg("#m-saisie", "Enregistrement refusé : " + error.message, false); return false; }
-  }
+  const champs = ["affectation_id","semaine","seance","type","heures","contenu","objectif","obs_prof","obs_classe","actions","presents","effectif"];
+  const lignes = SA.lignes.map(r => { const o = {}; champs.forEach(f => o[f] = r[f]); if (SANS_COURS(o.type)) { o.heures = 0; o.presents = null; } o.heures = +o.heures || 0; o.seance = o.seance || 1; return o; });
   if (SA.supprimer.length) {
     const { error } = await sb.from("seances").delete().in("id", SA.supprimer);
     if (error) { msg("#m-saisie", "Suppression refusée : " + error.message, false); return false; }
+    SA.supprimer = [];
+  }
+  if (lignes.length) {
+    const { error } = await sb.from("seances").upsert(lignes, { onConflict: "affectation_id,semaine,seance" });
+    if (error) { msg("#m-saisie", "Enregistrement refusé : " + error.message, false); return false; }
   }
   if (!SA.statut) await sb.from("semaines").upsert({ niveau_id: SA.nid, semaine: SA.sem, statut: "BROUILLON" }, { onConflict: "niveau_id,semaine" });
   await chargerSaisie(true);
@@ -578,21 +594,24 @@ function feuilleSemaine(wb, nid, sem, D, prefixe, annee) {
   const blocs = [...new Set(lignes.map(x => D.aff[x.affectation_id]).sort((a, b) => comparer(D.ordre(a), D.ordre(b))).map(a => D.bloc(a)))];
   let r = 5;
   for (const bloc of blocs) {
-    const lb = lignes.filter(x => D.bloc(D.aff[x.affectation_id]) === bloc).sort((x, y) => comparer(D.ordre(D.aff[x.affectation_id]), D.ordre(D.aff[y.affectation_id])));
+    const lb = lignes.filter(x => D.bloc(D.aff[x.affectation_id]) === bloc).sort((x, y) => comparer(ordreSeance(D, x), ordreSeance(D, y)));
     bandeau(r, bloc, vert, 24, 32.25); r += 3;
     ENT.forEach((t, i) => { const c = ws.getCell(r, i + 1); c.value = t; c.font = police(12, true); c.fill = jaune; c.border = cadre; c.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; });
     ws.getRow(r).height = 32.25;
-    for (const x of lb) {
+    let debut = 0;
+    lb.forEach((x, j) => {
       r++;
-      const a = D.aff[x.affectation_id];
+      const a = D.aff[x.affectation_id], premier = lb[j - 1]?.affectation_id !== x.affectation_id, fin = lb[j + 1]?.affectation_id !== x.affectation_id;
+      if (premier) debut = r;
       const pres = !SANS_COURS(x.type) && x.presents != null ? `${x.presents} SUR ${x.effectif ?? ""}`.trim() : "";
-      const vals = [libelle(a), x.contenu, x.objectif, x.obs_prof, x.obs_classe, x.actions, `${D.cumul(a.id, sem, true)}H`, pres];
+      const vals = [premier ? libelle(a) : "", x.contenu, x.objectif, x.obs_prof, x.obs_classe, x.actions, premier ? `${D.cumul(a.id, sem, true)}H` : "", pres];
       vals.forEach((v, i) => {
         const c = ws.getCell(r, i + 1); c.value = v || null; c.font = police(12); c.border = cadre;
         c.alignment = { vertical: "middle", wrapText: true, horizontal: i >= 6 ? "center" : "left" }; if (i === 6) c.fill = jaune;
       });
       ws.getRow(r).height = Math.max(19.5, 16 * Math.max(1, ...vals.map((v, i) => Math.ceil(String(v || "").length / [62, 65, 43, 20, 14, 10, 9, 12][i]))) + 2);
-    }
+      if (fin && r > debut) { ws.mergeCells(debut, 1, r, 1); ws.mergeCells(debut, 7, r, 7); }
+    });
     r += 3;
   }
   if (!blocs.length) ws.getCell(5, 1).value = "Aucune séance enregistrée pour cette semaine.";
