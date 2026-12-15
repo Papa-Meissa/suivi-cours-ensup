@@ -223,6 +223,7 @@
 </div>
 
 <datalist id="dl-obs"><option value="NEANT"><option value="RAS"><option value="CLASSE RECEPTIVE ET INTERESSEE"><option value="FIN DU MODULE"></datalist>
+<datalist id="dl-groupe"><option value="GROUPE A"><option value="GROUPE B"><option value="GROUPE C"><option value="GROUPE D"><option value="GROUPE E"><option value="GROUPE F"><option value="GROUPE A,B"><option value="GROUPE A-C"><option value="GROUPE A-D"><option value="GROUPE B,C"><option value="GROUPE C,D"><option value="GROUPE D,E"><option value="GROUPE E,F"><option value="GROUPE A-F"></datalist>
 <datalist id="dl-semestre"><option value="TRONC COMMUN"><option value="SEMESTRE 1"><option value="SEMESTRE 2"><option value="SEMESTRE 3"><option value="SEMESTRE 4"></datalist>
 
 <script>
@@ -387,7 +388,7 @@ async function chargerSaisie(forcer = true) {
   for (const a of D.affectations) {
     if (deja.some(x => x.affectation_id === a.id)) continue;
     const s = D.sem[a.semestre_id];
-    if ((s?.date_debut && s.date_debut > fin) || (s?.date_fin && s.date_fin < sem) || (a.date_debut && a.date_debut > fin)) continue;
+    if ((s?.date_debut && s.date_debut > fin) || (s?.date_fin && s.date_fin < sem) || (a.date_debut && a.date_debut > fin) || (a.date_fin && a.date_fin < sem)) continue;
     const avant = D.cumul(a.id, sem, false), vol = +a.volume || 0;
     if (vol && avant >= vol) continue;
     let h = +a.heures_seance || 3; if (vol && vol - avant < h) h = vol - avant;
@@ -695,9 +696,9 @@ async function ouvrirParam(majSemestres = true) {
   $("#p-l-niveau").style.display = ["semestres","groupes","attributions"].includes(PO) ? "" : "none";
   $("#p-l-semestre").style.display = PO === "attributions" ? "" : "none";
   const aide = {
-    attributions: "Pour le semestre choisi : chaque ligne attribue un module à un professeur pour un groupe (filières, volume horaire, heures par séance, effectif, date de début).",
+    attributions: "Pour le semestre choisi, une ligne par cours : groupe (ou regroupement), professeur, module, filières, volume, heures par séance, effectif, dates. Un cours suivi ensemble par plusieurs filières ou classes tient sur une seule ligne : filières séparées par des tirets (TL - CI - MAN) et effectif total. La date de fin, facultative, arrête le module (utile quand un groupe en retard fait son tronc commun pendant le semestre des autres).",
     semestres: "Créer les semestres du niveau (ex. TRONC COMMUN, SEMESTRE 1) avec leurs dates. L'ordre fixe l'ordre des blocs dans le tableau.",
-    groupes: "Créer les groupes du niveau (ex. GROUPE A-C, GROUPE D).",
+    groupes: "Créer les groupes du tronc commun (GROUPE A, GROUPE B...) et les regroupements de la spécialisation (GROUPE A,B ; GROUPE A-C ; GROUPE C,D ; GROUPE E,F...). Chaque semestre et groupe forme un bloc du tableau.",
     profs: "Liste des professeurs (commune à tous les niveaux).",
     modules: "Liste des modules (commune à tous les niveaux) avec leur volume horaire habituel.",
     niveaux: "Niveaux d'étude. Semaine LUN-SAM (Licence) ou SAM-DIM (Master).",
@@ -722,7 +723,7 @@ async function ouvrirParam(majSemestres = true) {
       { f: "annee", l: "Année (2026-2027)" }, { f: "nom", l: "Nom", liste: "dl-semestre" }, { f: "date_debut", l: "Début", type: "date" },
       { f: "date_fin", l: "Fin", type: "date" }, { f: "ordre", l: "Ordre", type: "number" }],
       defauts: () => ({ annee: anneeScolaire(), ordre: 1 }) });
-  if (PO === "groupes") return editeur({ table: "groupes", ordre: "nom", filtre: ["niveau_id", nid], cols: [{ f: "nom", l: "Nom du groupe (ex. GROUPE A-C)" }] });
+  if (PO === "groupes") return editeur({ table: "groupes", ordre: "nom", filtre: ["niveau_id", nid], cols: [{ f: "nom", l: "Nom du groupe ou du regroupement", liste: "dl-groupe" }] });
   const sid = $("#p-semestre").value;
   if (!sid) return $("#p-table").innerHTML = `<p class="vide">Créer d'abord un semestre pour ce niveau (onglet Semestres).</p>`;
   const [groupes, modules, profs] = await Promise.all([
@@ -733,8 +734,8 @@ async function ouvrirParam(majSemestres = true) {
     { f: "groupe_id", l: "Groupe", type: "select", options: groupes.map(g => [g.id, g.nom]) },
     { f: "prof_id", l: "Professeur", type: "select", options: profs.filter(p => p.actif).map(p => [p.id, `${p.civilite} ${p.nom} ${p.prenom}`.trim()]) },
     { f: "module_id", l: "Module", type: "select", options: modules.map(m => [m.id, m.intitule]), auChange: (r, v) => { const m = modules.find(x => x.id === v); if (m && !r.id) r.volume = m.volume_defaut; } },
-    { f: "filieres", l: "Filières (ex. TL - CI)" }, { f: "volume", l: "Volume (H)", type: "number" },
-    { f: "heures_seance", l: "H / séance", type: "number" }, { f: "effectif", l: "Effectif", type: "number" }, { f: "date_debut", l: "Début", type: "date" }],
+    { f: "filieres", l: "Filières (ex. TL - CI - MAN)" }, { f: "volume", l: "Volume (H)", type: "number" },
+    { f: "heures_seance", l: "H / séance", type: "number" }, { f: "effectif", l: "Effectif total", type: "number" }, { f: "date_debut", l: "Début", type: "date" }, { f: "date_fin", l: "Fin (facultatif)", type: "date" }],
     defauts: () => ({ groupe_id: groupes[0].id, volume: 20, heures_seance: 3 }), vide: !profs.length || !modules.length ? "Ajouter d'abord des professeurs et des modules (onglets Professeurs et Modules)." : "",
     apres: () => { delete cacheNiveau[nid]; } });
 }
