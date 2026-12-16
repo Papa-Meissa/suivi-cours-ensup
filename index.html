@@ -356,6 +356,8 @@ async function demarrer() {
   const { data: n } = await sb.from("niveaux").select("*").order("ordre");
   NIV = estDirection() ? (n || []) : (n || []).filter(x => moi.niveaux.includes(x.id));
   document.querySelectorAll(".dir").forEach(x => x.style.display = estDirection() ? "" : "none");
+  // week actions only make sense once a week is loaded (dessinerSaisie shows the right ones)
+  if (!SA.D) ["#s-enregistrer", "#s-soumettre", "#s-retirer", "#s-verifier", "#s-renvoyer"].forEach(s => $(s).style.display = "none");
   const opts = NIV.map(x => `<option value="${x.id}">${esc(x.code)} · ${esc(x.libelle)}</option>`).join("");
   $("#s-niveau").innerHTML = opts; $("#p-niveau").innerHTML = opts; $("#v-niveau").innerHTML = `<option value="">Tous</option>` + opts;
   if (!$("#s-date").value) $("#s-date").value = iso(new Date());
