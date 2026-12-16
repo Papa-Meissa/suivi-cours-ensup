@@ -127,7 +127,7 @@
 <body>
 <header>
   <div class="logo" role="img" aria-label="ENSUP Afrique"></div>
-  <h1>Suivi hebdomadaire des cours</h1>
+  <h1>Suivi des cours</h1>
   <div id="entete" style="display:none"><span class="qui" id="qui"></span><button id="deconnexion">Se déconnecter</button></div>
 </header>
 
@@ -136,7 +136,7 @@
   <div class="centre panel">
     <div class="marque">
       <div class="logo" role="img" aria-label="ENSUP Afrique"></div>
-      <h2>Suivi hebdomadaire des cours</h2>
+      <h2>Suivi des cours</h2>
       <p>Espace des assistants de suivi et de la direction des études.</p>
     </div>
     <div class="sous"><button class="on" data-auth="connexion">Connexion</button><button data-auth="inscription">Créer un compte</button></div>
@@ -273,6 +273,8 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&
 function msg(id, t, ok) { const e = $(id); e.textContent = t; e.className = "msg " + (ok ? "ok" : "err"); }
 function effacer(id) { $(id).className = "msg"; }
 const estDirection = () => moi && ["DIRECTION","ADMIN"].includes(moi.role);
+// direction des études: reads, validates and sends back the weeks, never types them (the assistants do)
+const lecteur = () => moi?.role === "DIRECTION";
 function jour(iso) { return new Date(iso + "T12:00:00"); }
 function iso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function plus(isoD, n) { const d = jour(isoD); d.setDate(d.getDate() + n); return iso(d); }
@@ -358,6 +360,8 @@ async function demarrer() {
   $("#s-niveau").innerHTML = opts; $("#p-niveau").innerHTML = opts; $("#v-niveau").innerHTML = `<option value="">Tous</option>` + opts;
   if (!$("#s-date").value) $("#s-date").value = iso(new Date());
   ecran("app");
+  document.querySelector('#menu [data-o="saisie"]').textContent = lecteur() ? "Tableau de la semaine" : "Saisie de la semaine";
+  if (lecteur()) document.querySelector('#menu [data-o="verification"]').click();
   if (!NIV.length) msg("#m-saisie", "Aucun niveau attribué à votre compte : demander à la direction.", false);
 }
 
@@ -399,7 +403,7 @@ const comparer = (a, b) => { for (let i = 0; i < a.length; i++) { if (a[i] < b[i
 
 // ================================================================ saisie
 const SA = { nid: null, sem: null, type: null, D: null, lignes: [], statut: null, supprimer: [] };
-function verrouille() { return !estDirection() && ["SOUMISE","VERIFIEE"].includes(SA.statut?.statut); }
+function verrouille() { return lecteur() || (!estDirection() && ["SOUMISE","VERIFIEE"].includes(SA.statut?.statut)); }
 
 $("#s-charger").onclick = () => chargerSaisie();
 $("#s-prec").onclick = () => { if ($("#s-date").value) { $("#s-date").value = plus($("#s-date").value, -7); chargerSaisie(); } };
@@ -440,7 +444,7 @@ function dessinerSaisie() {
   $("#s-bandeau").innerHTML = `<div class="bandeau"><b>${esc(niveau(SA.nid).code)} · ${titreSemaine(SA.sem, SA.type)}</b> &nbsp;
     <span class="statut st-${st}">${STATUTS[st]}</span>
     ${SA.statut?.commentaire ? `<div style="margin-top:6px"><b>Commentaire de la direction :</b> ${esc(SA.statut.commentaire)}</div>` : ""}
-    ${ro ? `<div style="margin-top:6px;font-size:13px">Semaine ${st === "VERIFIEE" ? "vérifiée" : "soumise"} : lecture seule.</div>` : ""}</div>`;
+    ${ro ? `<div style="margin-top:6px;font-size:13px">${lecteur() ? "Consultation : la saisie est faite par l'assistant(e) de suivi." : `Semaine ${st === "VERIFIEE" ? "vérifiée" : "soumise"} : lecture seule.`}</div>` : ""}</div>`;
   $("#s-enregistrer").style.display = ro ? "none" : "";
   $("#s-soumettre").style.display = ro || st === "VERIFIEE" ? "none" : "";
   $("#s-retirer").style.display = !estDirection() && st === "SOUMISE" ? "" : "none";
@@ -577,7 +581,7 @@ $("#s-soumettre").onclick = async () => {
   if (await changerStatut("SOUMISE")) msg("#m-saisie", "Semaine soumise à la direction.", true);
 };
 $("#s-retirer").onclick = async () => { if (await changerStatut("BROUILLON")) msg("#m-saisie", "Soumission retirée : la semaine est de nouveau modifiable.", true); };
-$("#s-verifier").onclick = async () => { if (await enregistrerSaisie(true) && await changerStatut("VERIFIEE", "")) msg("#m-saisie", "Semaine marquée vérifiée.", true); };
+$("#s-verifier").onclick = async () => { if ((lecteur() || await enregistrerSaisie(true)) && await changerStatut("VERIFIEE", "")) msg("#m-saisie", "Semaine marquée vérifiée.", true); };
 $("#s-renvoyer").onclick = async () => {
   const c = prompt("Commentaire pour l'assistant (ce qu'il faut corriger) :"); if (c === null) return;
   if (await changerStatut("A_CORRIGER", c.trim())) msg("#m-saisie", "Semaine renvoyée pour correction.", true);
