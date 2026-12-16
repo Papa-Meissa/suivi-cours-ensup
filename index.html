@@ -98,6 +98,23 @@
   .marque p { margin:0; font-size:14px; color:var(--gris); }
   #e-auth form .btn[type=submit] { width:100%; padding:11px; }
 
+  /* Espace professeur : une colonne, grandes zones à toucher, texte 16 px (pas de zoom sur iPhone) */
+  #e-prof main { max-width:560px; padding-top:20px; }
+  #e-prof h2 { margin:0 0 4px; font-size:21px; font-weight:700; font-stretch:112%; color:var(--marine); }
+  #e-prof .intro { margin:0 0 16px; color:var(--gris); font-size:14px; }
+  #e-prof label { margin-top:14px; }
+  #e-prof input, #e-prof select, #e-prof textarea { font-size:16px; }
+  #e-prof .question { margin:22px 0 0; font-weight:600; color:var(--marine); }
+  .choix { display:block; width:100%; text-align:left; font:inherit; background:#fff; border:1px solid var(--trait); border-radius:12px; padding:12px 14px; margin-top:10px; cursor:pointer; }
+  .choix:hover { border-color:var(--marine); box-shadow:0 0 0 1px var(--marine) inset; }
+  .choix b { display:block; color:var(--marine); font-size:16px; }
+  .choix span { display:block; font-size:13px; color:var(--gris); }
+  .choix em { display:block; margin-top:4px; font-style:normal; font-size:13px; font-weight:600; color:var(--ok); }
+  .duo { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:0 12px; }
+  .btn.large { width:100%; padding:13px; font-size:16px; margin-top:18px; }
+  .envoye { margin-top:16px; padding:18px; border-radius:12px; background:var(--ok-bg); color:var(--ok); }
+  .envoye b { display:block; font-size:18px; margin-bottom:4px; }
+
   @media (max-width:720px) {
     :root { --g:16px; --logo:96px; }
     header { gap:8px 10px; } #entete { gap:10px; } .qui { font-size:12px; } header button { font-size:12px; padding:5px 9px; }
@@ -147,6 +164,16 @@
     <p>Votre compte est créé. La direction doit vous attribuer un rôle et vos niveaux avant que vous puissiez saisir.</p>
     <button class="btn sec" id="actualiser">Actualiser</button>
   </div>
+</div>
+
+<!-- ================================================================ espace professeur (lien personnel) -->
+<div class="ecran" id="e-prof">
+  <main>
+    <h2 id="pf-bonjour">Chargement...</h2>
+    <p class="intro" id="pf-intro"></p>
+    <div id="pf-corps"></div>
+    <div id="m-prof" class="msg"></div>
+  </main>
 </div>
 
 <!-- ================================================================ application -->
@@ -250,6 +277,7 @@ function jour(iso) { return new Date(iso + "T12:00:00"); }
 function iso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function plus(isoD, n) { const d = jour(isoD); d.setDate(d.getDate() + n); return iso(d); }
 function niveau(id) { return NIV.find(n => n.id === id); }
+const dateFr = isoD => isoD.split("-").reverse().join("/");
 // first day of the week: Monday (Licence, LUN-SAM) or Saturday (Master, SAM-DIM)
 function debutSemaine(isoD, type) {
   const d = jour(isoD), j = d.getDay();
@@ -311,7 +339,7 @@ async function fonctionComptes(corps, connecte = true) {
 $("#deconnexion").onclick = async () => { await sb.auth.signOut(); location.reload(); };
 $("#actualiser").onclick = () => demarrer();
 
-function ecran(n) { document.body.dataset.ecran = n; document.querySelectorAll(".ecran").forEach(e => e.classList.toggle("on", e.id === "e-" + n)); $("#entete").style.display = n === "auth" ? "none" : ""; }
+function ecran(n) { document.body.dataset.ecran = n; document.querySelectorAll(".ecran").forEach(e => e.classList.toggle("on", e.id === "e-" + n)); $("#entete").style.display = n === "auth" || n === "prof" ? "none" : ""; }
 
 async function demarrer() {
   const { data: { session } } = await sb.auth.getSession();
@@ -491,15 +519,30 @@ function majCarte(c) {
   const r = SA.lignes[+c.dataset.i], a = SA.D.aff[r.affectation_id];
   const avant = SA.D.cumul(r.affectation_id, SA.sem, false) + SA.lignes.filter(x => x.affectation_id === r.affectation_id && (x.seance || 1) < (r.seance || 1) && !SANS_COURS(x.type)).reduce((s, x) => s + (+x.heures || 0), 0), apres = avant + (SANS_COURS(r.type) ? 0 : (+r.heures || 0));
   const taux = r.presents != null && +r.effectif ? Math.round(100 * r.presents / r.effectif) + " %" : "-";
-  c.querySelector(".meta").innerHTML = (SANS_COURS(r.type) ? `<b style="color:var(--rouge)">${TEXTE_SANS[r.type]} cette semaine, cumul maintenu.</b><br>` : "") + `Cumul avant : <b>${avant} H</b> · après : <b>${apres} H</b> / ${esc(a.volume)} H prévues · Présence : <b>${taux}</b>`;
+  const parProf = r.prof_le ? `<b style="color:var(--marine)">Envoyé par le professeur le ${new Date(r.prof_le).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}${r.jour ? ` (cours du ${dateFr(r.jour)})` : ""}.</b><br>` : "";
+  c.querySelector(".meta").innerHTML = parProf + (SANS_COURS(r.type) ? `<b style="color:var(--rouge)">${TEXTE_SANS[r.type]} cette semaine, cumul maintenu.</b><br>` : "") + `Cumul avant : <b>${avant} H</b> · après : <b>${apres} H</b> / ${esc(a.volume)} H prévues · Présence : <b>${taux}</b>`;
   const pb = problemes(r); c.classList.toggle("bad", pb.length > 0);
   let al = c.querySelector(".alerte");
   if (pb.length && !al) { al = document.createElement("div"); al.className = "alerte"; c.querySelector(".grille").after(al); }
   if (al) { if (pb.length) al.textContent = pb.join(" · "); else al.remove(); }
 }
 
+// a professor may have sent a course of this week since it was loaded: saving would overwrite or delete it
+async function envoiProfRecent() {
+  const vus = new Map(SA.D.seances.filter(x => x.semaine === SA.sem).map(x => [x.id, x.prof_le || null]));
+  const ids = SA.D.affectations.map(a => a.id);
+  for (let i = 0; i < ids.length; i += 80) {
+    const { data, error } = await sb.from("seances").select("id, prof_le").eq("semaine", SA.sem).in("affectation_id", ids.slice(i, i + 80)).not("prof_le", "is", null);
+    if (error) throw error;
+    if (data.some(x => vus.get(x.id) !== x.prof_le)) return true;
+  }
+  return false;
+}
 async function enregistrerSaisie(silencieux) {
   if (!SA.D) return false;
+  try {
+    if (await envoiProfRecent()) { msg("#m-saisie", "Un professeur vient d'envoyer le contenu d'un cours de cette semaine. Cliquer sur « Charger » pour l'afficher, puis refaire vos modifications non enregistrées.", false); return false; }
+  } catch (e) { msg("#m-saisie", "Vérification impossible : " + e.message, false); return false; }
   const bad = SA.lignes.filter(r => r.presents != null && r.effectif != null && +r.presents > +r.effectif);
   if (bad.length) { msg("#m-saisie", "À corriger : présents supérieurs à l'effectif.", false); return false; }
   const champs = ["affectation_id","semaine","seance","type","heures","contenu","objectif","obs_prof","obs_classe","actions","presents","effectif"];
@@ -730,7 +773,7 @@ async function ouvrirParam(majSemestres = true) {
     attributions: "Pour le semestre choisi, une ligne par cours : groupe (ou regroupement), professeur, module, filières, volume, heures par séance, effectif, dates. Un cours suivi ensemble par plusieurs filières ou classes tient sur une seule ligne : filières séparées par des tirets (TL - CI - MAN) et effectif total. La date de fin, facultative, arrête le module (utile quand un groupe en retard fait son tronc commun pendant le semestre des autres).",
     semestres: "Créer les semestres du niveau (ex. TRONC COMMUN, SEMESTRE 1) avec leurs dates. L'ordre fixe l'ordre des blocs dans le tableau.",
     groupes: "Créer les groupes du tronc commun (GROUPE A, GROUPE B...) et les regroupements de la spécialisation (GROUPE A,B ; GROUPE A-C ; GROUPE C,D ; GROUPE E,F...). Chaque semestre et groupe forme un bloc du tableau.",
-    profs: "Liste des professeurs (commune à tous les niveaux).",
+    profs: "Liste des professeurs (commune à tous les niveaux). Chaque professeur a un lien personnel pour envoyer le contenu de ses cours depuis son téléphone ou son ordinateur : « WhatsApp » ouvre un message prêt à lui envoyer (numéro au format 77 123 45 67), « Changer » désactive l'ancien lien s'il a été perdu ou partagé. Un professeur décoché « Actif » ne peut plus utiliser son lien.",
     modules: "Liste des modules (commune à tous les niveaux) avec leur volume horaire habituel.",
     niveaux: "Niveaux d'étude. Semaine LUN-SAM (Licence) ou SAM-DIM (Master).",
   };
@@ -746,8 +789,11 @@ async function ouvrirParam(majSemestres = true) {
       { f: "ordre", l: "Ordre", type: "number" }], defauts: () => ({ type_semaine: "LUN-SAM", ordre: 9 }), apres: () => demarrer() });
   if (PO === "profs") return editeur({ table: "profs", ordre: "nom", cols: [
       { f: "civilite", l: "Civilité", type: "select", options: ["M.","Mme","Mlle","Dr","Pr"].map(x => [x, x]) },
-      { f: "nom", l: "Nom" }, { f: "prenom", l: "Prénom" }, { f: "telephone", l: "Téléphone" }, { f: "actif", l: "Actif", type: "check" }],
-      defauts: () => ({ civilite: "M.", actif: true }) });
+      { f: "nom", l: "Nom" }, { f: "prenom", l: "Prénom" }, { f: "telephone", l: "Téléphone" }, { f: "actif", l: "Actif", type: "check" },
+      { f: "jeton", l: "Lien de saisie du professeur", type: "rendu", rendu: (r, i) => r.id && r.jeton
+          ? `<span style="white-space:nowrap"><button class="btn sec petit" data-lien="copier" data-j="${i}">Copier</button> <button class="btn sec petit" data-lien="wa" data-j="${i}">WhatsApp</button> <button class="btn del petit" data-lien="changer" data-j="${i}">Changer</button></span>`
+          : `<span style="color:var(--gris);font-size:12px">après « Enregistrer »</span>` }],
+      defauts: () => ({ civilite: "M.", actif: true }), brancher: brancherLiensProfs });
   if (PO === "modules") return editeur({ table: "modules", ordre: "intitule", cols: [{ f: "intitule", l: "Intitulé du module" }, { f: "volume_defaut", l: "Volume habituel (H)", type: "number" }], defauts: () => ({ volume_defaut: 20 }) });
   if (!nid) return $("#p-table").innerHTML = `<p class="vide">Aucun niveau.</p>`;
   if (PO === "semestres") return editeur({ table: "semestres", ordre: "ordre", filtre: ["niveau_id", nid], cols: [
@@ -770,6 +816,32 @@ async function ouvrirParam(majSemestres = true) {
     defauts: () => ({ groupe_id: groupes[0].id, volume: 20, heures_seance: 3 }), vide: !profs.length || !modules.length ? "Ajouter d'abord des professeurs et des modules (onglets Professeurs et Modules)." : "",
     apres: () => { delete cacheNiveau[nid]; } });
 }
+// professor's personal link: the page address + his secret; sent by the assistant from his own WhatsApp
+const lienProf = jeton => location.origin + location.pathname + "#prof=" + jeton;
+function numeroWa(tel) {
+  let n = String(tel || "").replace(/\D/g, "").replace(/^00/, "");
+  if (n.length === 9) n = "221" + n;   // Senegalese number typed without the country code
+  return n;
+}
+function brancherLiensProfs(lignes) {
+  $("#p-table").querySelectorAll("[data-lien]").forEach(b => b.onclick = async () => {
+    const r = lignes[+b.dataset.j], qui = `${r.civilite} ${r.nom}`, lien = lienProf(r.jeton);
+    if (b.dataset.lien === "copier") {
+      try { await navigator.clipboard.writeText(lien); msg("#m-param", `Lien de ${qui} copié : le coller dans un message pour le lui envoyer.`, true); }
+      catch { prompt("Copier ce lien :", lien); }
+      return;
+    }
+    if (b.dataset.lien === "wa") {
+      const texte = `Bonjour ${qui}, voici votre lien personnel ENSUP Afrique pour indiquer le contenu de vos cours à la fin de chaque séance, depuis votre téléphone ou votre ordinateur :\n${lien}\nCe lien vous est réservé : merci de ne pas le partager.`;
+      window.open(`https://wa.me/${numeroWa(r.telephone)}?text=${encodeURIComponent(texte)}`, "_blank", "noopener");
+      return;
+    }
+    if (!confirm(`Changer le lien de ${qui} ? L'ancien lien ne marchera plus : il faudra lui envoyer le nouveau.`)) return;
+    const jeton = crypto.randomUUID(), { error } = await sb.from("profs").update({ jeton }).eq("id", r.id);
+    if (error) return msg("#m-param", "Changement refusé : " + error.message, false);
+    r.jeton = jeton; msg("#m-param", `Nouveau lien créé pour ${qui}. L'envoyer avec « WhatsApp » ou « Copier ».`, true);
+  });
+}
 function anneeScolaire(isoD) { const d = isoD ? jour(isoD) : new Date(), y = d.getFullYear(); return d.getMonth() >= 8 ? `${y}-${y + 1}` : `${y - 1}-${y}`; }
 
 // generic editable table: load, add, edit, save (upsert), delete
@@ -781,6 +853,7 @@ async function editeur(cfg) {
   const champ = (c, r, i) => {
     const v = r[c.f];
     if (c.type === "select") return `<select data-i="${i}" data-f="${c.f}"><option value=""></option>${c.options.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+    if (c.type === "rendu") return c.rendu(r, i);
     if (c.type === "check") return `<input type="checkbox" data-i="${i}" data-f="${c.f}" ${v ? "checked" : ""} style="width:auto">`;
     return `<input data-i="${i}" data-f="${c.f}" type="${c.type || "text"}" ${c.liste ? `list="${c.liste}"` : ""} value="${esc(v)}">`;
   };
@@ -805,6 +878,7 @@ async function editeur(cfg) {
       }
       lignes.splice(+b.dataset.sup, 1); dessiner(); cfg.apres?.();
     });
+    cfg.brancher?.(lignes);
     $("#p-ajout").onclick = () => { lignes.push({ ...(cfg.defauts?.() || {}), ...(cfg.filtre ? { [cfg.filtre[0]]: cfg.filtre[1] } : {}), _modifie: true }); dessiner(); };
     $("#p-enr").onclick = async () => {
       const aEnr = lignes.filter(r => r._modifie).map(r => { const o = { ...r }; delete o._modifie; if (!o.id) delete o.id; return o; });
@@ -819,8 +893,89 @@ async function editeur(cfg) {
   dessiner();
 }
 
+// ================================================================ espace professeur (lien personnel, sans compte)
+// The link carries the professor's secret (#prof=...). Two database functions are the only way in:
+// prof_portail (his modules and recent sessions) and prof_enregistrer (one session of one of his modules).
+const PF = { jeton: (location.hash.match(/prof=([0-9a-f-]{36})/i) || [])[1] || null, d: null, date: null };
+const TYPES_PROF = TYPES.filter(t => !SANS_COURS(t));
+
+async function portailProf() {
+  ecran("prof"); effacer("#m-prof");
+  const { data, error } = await sb.rpc("prof_portail", { p_jeton: PF.jeton });
+  if (error) { $("#pf-bonjour").textContent = "Connexion impossible"; return msg("#m-prof", "Vérifiez la connexion internet puis rechargez la page.", false); }
+  if (!data) { $("#pf-bonjour").textContent = "Lien non valable"; return msg("#m-prof", "Ce lien n'est plus valable. Demandez un nouveau lien à l'assistant de suivi des cours.", false); }
+  PF.d = data; if (!PF.date) PF.date = data.aujourdhui;
+  $("#pf-bonjour").textContent = `Bonjour ${data.prof.civilite} ${data.prof.nom}`;
+  $("#pf-intro").textContent = "Avant de quitter la salle, indiquez ce qui a été fait pendant le cours. L'assistant de suivi le reporte ensuite dans le tableau de la semaine.";
+  listeCoursProf();
+}
+// modules running in the week of the chosen date, same rule as the weekly entry (dates, remaining volume)
+function coursDuJour() {
+  return PF.d.modules.filter(m => {
+    const deb = debutSemaine(PF.date, m.type_semaine), fin = finSemaine(deb, m.type_semaine);
+    if ((m.debut && m.debut > fin) || (m.fin && m.fin < deb)) return false;
+    return !+m.volume || +m.cumul < +m.volume || PF.d.seances.some(s => s.affectation_id === m.affectation_id && s.semaine === deb);
+  });
+}
+const envoiDuJour = m => PF.d.seances.find(s => s.affectation_id === m.affectation_id && s.jour === PF.date);
+const detailCours = m => [m.niveau, m.semestre, m.groupe, m.filieres].filter(Boolean).join(" · ");
+
+function listeCoursProf() {
+  effacer("#m-prof");
+  const auj = PF.d.aujourdhui, mods = coursDuJour();
+  $("#pf-corps").innerHTML = `<label>Date du cours<input type="date" id="pf-date" value="${PF.date}" min="${plus(auj, -7)}" max="${auj}"></label>
+    <p class="question">Quel cours venez-vous de faire ?</p>` +
+    (mods.length ? mods.map((m, i) => `<button class="choix" data-m="${i}"><b>${esc(m.module)}</b><span>${esc(detailCours(m))}</span>
+        ${envoiDuJour(m) ? `<em>Déjà envoyé pour cette date : toucher pour corriger</em>` : ""}</button>`).join("")
+      : `<p class="vide">Aucun cours prévu pour vous à cette date. En cas d'erreur, prévenez l'assistant de suivi.</p>`);
+  $("#pf-date").onchange = e => { if (e.target.value) { PF.date = e.target.value; listeCoursProf(); } };
+  document.querySelectorAll("#pf-corps [data-m]").forEach(b => b.onclick = () => formulaireProf(mods[+b.dataset.m]));
+}
+
+function formulaireProf(m) {
+  effacer("#m-prof");
+  const deb = debutSemaine(PF.date, m.type_semaine), s = envoiDuJour(m);
+  const verrou = PF.d.verrous.some(v => v.niveau_id === m.niveau_id && v.semaine === deb);
+  const autre = PF.d.seances.some(x => x.affectation_id === m.affectation_id && x.semaine === deb && x !== s && x.contenu && !SANS_COURS(x.type));
+  const type = s?.type || (!+m.cumul ? "PRISE DE CONTACT" : autre ? "RATTRAPAGE" : "COURS");
+  $("#pf-corps").innerHTML = `<button class="lien" id="pf-retour">Changer de cours</button>
+    <div class="carte"><h3>${esc(m.module)}</h3>
+      <div class="meta">${esc(detailCours(m))}<br>Cours du <b>${dateFr(PF.date)}</b> · Heures déjà faites : <b>${esc(m.cumul)} H</b> sur ${esc(m.volume)} H</div>
+      ${s ? `<p class="meta" style="color:var(--ok)"><b style="color:inherit">Déjà envoyé pour cette date.</b> Vous pouvez corriger puis renvoyer.</p>` : ""}
+      ${verrou ? `<p class="alerte">Le tableau de cette semaine est déjà transmis à la direction : donnez le contenu à l'assistant de suivi.</p>` : ""}
+      <form id="pf-form">
+        <div class="duo">
+          <label>Type de séance<select id="pf-type">${TYPES_PROF.map(t => `<option ${t === type ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          <label>Heures faites<input id="pf-heures" type="number" inputmode="decimal" min="0.5" max="12" step="0.5" required value="${esc(s?.heures ?? m.heures_seance)}"></label>
+        </div>
+        <label>Contenu du cours<textarea id="pf-contenu" rows="4" required maxlength="2000" placeholder="Ex. : CHAPITRE 2, LES ANNUITES. EXERCICES 1 A 3">${esc(s?.contenu)}</textarea></label>
+        <label>Objectif pédagogique<textarea id="pf-objectif" rows="3" maxlength="1000" placeholder="Ex. : SAVOIR CALCULER LA VALEUR ACQUISE D'UNE SUITE D'ANNUITES">${esc(s?.objectif)}</textarea></label>
+        <label>Nombre d'étudiants présents${m.effectif != null ? ` (sur ${esc(m.effectif)} inscrits)` : ""}
+          <input id="pf-presents" type="number" inputmode="numeric" min="0" ${m.effectif != null ? `max="${esc(m.effectif)}"` : ""} required value="${esc(s?.presents)}"></label>
+        <label>Observation (facultatif)<input id="pf-obs" list="dl-obs" maxlength="500" value="${esc(s?.obs_prof || "NEANT")}"></label>
+        <button class="btn large" id="pf-envoyer" type="submit" ${verrou ? "disabled" : ""}>${s ? "Renvoyer la correction" : "Envoyer"}</button>
+      </form>
+    </div>`;
+  $("#pf-retour").onclick = () => listeCoursProf();
+  $("#pf-form").onsubmit = async e => {
+    e.preventDefault();
+    const b = $("#pf-envoyer"), texte = b.textContent; b.disabled = true; b.textContent = "Envoi en cours...";
+    const { data, error } = await sb.rpc("prof_enregistrer", { p_jeton: PF.jeton, p_affectation: m.affectation_id, p_jour: PF.date,
+      p_type: $("#pf-type").value, p_heures: +$("#pf-heures").value, p_contenu: $("#pf-contenu").value, p_objectif: $("#pf-objectif").value,
+      p_presents: $("#pf-presents").value === "" ? null : +$("#pf-presents").value, p_obs_prof: $("#pf-obs").value });
+    if (error) {
+      b.disabled = false; b.textContent = texte;
+      return msg("#m-prof", error.code === "P0001" ? error.message : "Envoi impossible : vérifiez la connexion internet et réessayez.", false);
+    }
+    $("#pf-corps").innerHTML = `<div class="envoye"><b>Merci, c'est enregistré.</b>${esc(m.module)}, cours du ${dateFr(PF.date)}.
+      Vous pouvez fermer cette page. Pour corriger, rouvrez votre lien.</div>
+      <button class="btn sec large" id="pf-autre">Remplir un autre cours</button>`;
+    $("#pf-autre").onclick = () => portailProf();
+  };
+}
+
 // ================================================================ démarrage
-demarrer();
+if (PF.jeton) portailProf(); else demarrer();
 </script>
 </body>
 </html>
