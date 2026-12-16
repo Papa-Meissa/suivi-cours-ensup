@@ -418,7 +418,7 @@ async function chargerSaisie(forcer = true) {
   for (const a of D.affectations) {
     if (deja.some(x => x.affectation_id === a.id)) continue;
     const s = D.sem[a.semestre_id];
-    if ((s?.date_debut && s.date_debut > fin) || (s?.date_fin && s.date_fin < sem) || (a.date_debut && a.date_debut > fin) || (a.date_fin && a.date_fin < sem)) continue;
+    if (!s?.date_debut || s.date_debut > fin || (s?.date_fin && s.date_fin < sem) || (a.date_debut && a.date_debut > fin) || (a.date_fin && a.date_fin < sem)) continue;
     const avant = D.cumul(a.id, sem, false), vol = +a.volume || 0;
     if (vol && avant >= vol) continue;
     let h = +a.heures_seance || 3; if (vol && vol - avant < h) h = vol - avant;
@@ -771,7 +771,7 @@ async function ouvrirParam(majSemestres = true) {
   $("#p-l-semestre").style.display = PO === "attributions" ? "" : "none";
   const aide = {
     attributions: "Pour le semestre choisi, une ligne par cours : groupe (ou regroupement), professeur, module, filières, volume, heures par séance, effectif, dates. Un cours suivi ensemble par plusieurs filières ou classes tient sur une seule ligne : filières séparées par des tirets (TL - CI - MAN) et effectif total. La date de fin, facultative, arrête le module (utile quand un groupe en retard fait son tronc commun pendant le semestre des autres).",
-    semestres: "Créer les semestres du niveau (ex. TRONC COMMUN, SEMESTRE 1) avec leurs dates. L'ordre fixe l'ordre des blocs dans le tableau.",
+    semestres: "Créer les semestres du niveau (ex. TRONC COMMUN, SEMESTRE 1) avec leurs dates. Un semestre sans date de début n'apparaît pas encore dans la saisie ni sur les liens des professeurs. L'ordre fixe l'ordre des blocs dans le tableau.",
     groupes: "Créer les groupes du tronc commun (GROUPE A, GROUPE B...) et les regroupements de la spécialisation (GROUPE A,B ; GROUPE A-C ; GROUPE C,D ; GROUPE E,F...). Chaque semestre et groupe forme un bloc du tableau.",
     profs: "Liste des professeurs (commune à tous les niveaux). Chaque professeur a un lien personnel pour envoyer le contenu de ses cours depuis son téléphone ou son ordinateur : « WhatsApp » ouvre un message prêt à lui envoyer (numéro au format 77 123 45 67), « Changer » désactive l'ancien lien s'il a été perdu ou partagé. Un professeur décoché « Actif » ne peut plus utiliser son lien.",
     modules: "Liste des modules (commune à tous les niveaux) avec leur volume horaire habituel.",
