@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script src="dispo.js"></script>
 <style>
   /* Charte ENSUP Afrique : marine et rouge du logo */
   :root { --marine:#212854; --marine-2:#2e3670; --rouge:#d22f2c;
@@ -1108,7 +1109,8 @@ const TYPES_PROF = TYPES.filter(t => !SANS_COURS(t));
 
 async function portailProf() {
   ecran("prof"); effacer("#m-prof");
-  const { data, error } = await sb.rpc("prof_portail", { p_jeton: PF.jeton });
+  const [{ data, error }, dispo] = await Promise.all([sb.rpc("prof_portail", { p_jeton: PF.jeton }), sb.rpc("prof_dispo", { p_jeton: PF.jeton })]);
+  PF.dispo = dispo.error ? null : dispo.data;
   if (error) { $("#pf-bonjour").textContent = "Connexion impossible"; return msg("#m-prof", "Vérifiez la connexion internet puis rechargez la page.", false); }
   if (!data) { $("#pf-bonjour").textContent = "Lien non valable"; return msg("#m-prof", "Ce lien n'est plus valable. Demandez un nouveau lien à l'assistant de suivi des cours.", false); }
   PF.d = data; if (!PF.date) PF.date = data.aujourdhui;
@@ -1135,8 +1137,31 @@ function listeCoursProf() {
     (mods.length ? mods.map((m, i) => `<button class="choix" data-m="${i}" style="--i:${i}"><b>${esc(m.module)}</b><span>${esc(detailCours(m))}</span>
         ${envoiDuJour(m) ? `<em>Déjà envoyé pour cette date : toucher pour corriger</em>` : ""}</button>`).join("")
       : `<p class="vide">Aucun cours prévu pour vous à cette date. En cas d'erreur, prévenez l'assistant de suivi.</p>`);
+  if (PF.dispo) {                                                        // absent while the database does not know the function yet
+    $("#pf-corps").insertAdjacentHTML("beforeend", `<p class="question">Vos disponibilités pour l'emploi du temps</p><button class="choix" id="pf-dispo"><b>Mes disponibilités</b><span>${PF.dispo.plages ? esc(texteDispo(PF.dispo.plages)) : "Indiquez les jours et heures où vous pouvez faire cours"}</span>${PF.dispo.plages ? "<em>Toucher pour modifier</em>" : ""}</button>`);
+    $("#pf-dispo").onclick = dispoProf;
+  }
   $("#pf-date").onchange = e => { if (e.target.value) { PF.date = e.target.value; listeCoursProf(); } };
   document.querySelectorAll("#pf-corps [data-m]").forEach(b => b.onclick = () => formulaireProf(mods[+b.dataset.m]));
+}
+
+function dispoProf() {
+  effacer("#m-prof");
+  $("#pf-corps").innerHTML = `<button class="lien" id="pf-retour">Retour</button><div class="carte"><h3>Mes disponibilités</h3>
+      <div class="meta">Cochez tous les moments où vous pouvez faire cours à ENSUP Afrique. Plus vous en cochez, plus il est facile de placer vos cours.</div>
+      <form id="pf-fdispo">${grilleDispo(PF.dispo.plages)}
+        <label>Remarque (facultatif)<input id="pf-note" maxlength="300" value="${esc(PF.dispo.note)}" placeholder="Ex. : absent du 1er au 15 février"></label>
+        <button class="btn large" type="submit">Enregistrer mes disponibilités</button></form></div>`;
+  $("#pf-retour").onclick = () => listeCoursProf();
+  $("#pf-fdispo").onsubmit = async e => {
+    e.preventDefault();
+    const plages = lireGrille(e.target), note = $("#pf-note").value.trim(), b = e.target.querySelector("button");
+    if (!plages.length) return msg("#m-prof", "Cochez au moins un moment où vous êtes disponible.", false);
+    b.disabled = true;
+    const { error } = await sb.rpc("prof_dispo_enregistrer", { p_jeton: PF.jeton, p_plages: plages, p_note: note });
+    if (error) { b.disabled = false; return msg("#m-prof", error.code === "P0001" ? error.message : "Envoi impossible : vérifiez la connexion internet et réessayez.", false); }
+    PF.dispo = { plages, note }; listeCoursProf(); msg("#m-prof", "Merci, vos disponibilités sont enregistrées.", true);
+  };
 }
 
 function formulaireProf(m) {

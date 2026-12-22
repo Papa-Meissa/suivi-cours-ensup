@@ -34,6 +34,8 @@
 
 <script src="commun.js"></script>
 <script src="export-emploi.js"></script>
+<script src="dispo.js"></script>
+<script src="auto-emploi.js"></script>
 <script>
 // Espace programmation : emplois du temps, salles, volumes, liens des classes.
 // Droits (appliqués par la base) : PROGRAMMATION et ADMIN écrivent, ASSISTANT déprogramme ou rétablit, DIRECTION consulte.
@@ -52,7 +54,8 @@ async function lireTout(construire) {                                    // au-d
 }
 async function referentiel() {
   const t = (n, cols = "*") => lireTout(() => sb.from(n).select(cols).order("id"));
-  const [niveaux, semestres, groupes, profs, modules, aff, salles] = await Promise.all([t("niveaux"), t("semestres"), t("groupes"), t("profs", "id, civilite, nom, prenom"), t("modules"), t("affectations"), t("salles")]);
+  const [niveaux, semestres, groupes, profs, modules, aff, salles, dispos] = await Promise.all([t("niveaux"), t("semestres"), t("groupes"), t("profs", "id, civilite, nom, prenom"), t("modules"), t("affectations"), t("salles"),
+    lireTout(() => sb.from("disponibilites").select("*").order("prof_id"))]);
   const par = l => Object.fromEntries(l.map(x => [x.id, x])), S = par(semestres), G = par(groupes), P = par(profs), Mo = par(modules);
   niveaux.sort((a, b) => a.ordre - b.ordre); salles.sort((a, b) => (a.lieu + a.nom).localeCompare(b.lieu + b.nom, "fr", { numeric: true }));
   const A = {};
@@ -61,7 +64,7 @@ async function referentiel() {
     A[a.id] = { ...a, niveau: se.niveau_id, semestre: se, groupe: g.nom, module: m.intitule, prof: `${p.civilite} ${p.nom}`.trim(), civ: p.civilite, nomProf: p.nom, prenomProf: p.prenom, aDefinir: p.nom === A_DEFINIR,
       du: [se.date_debut, a.date_debut].filter(Boolean).sort().at(-1) || "", au: [se.date_fin, a.date_fin].filter(Boolean).sort()[0] || "9999-12-31" };
   }
-  R = { niveaux, salles, A, N: par(niveaux), S: par(salles) };
+  R = { niveaux, salles, A, N: par(niveaux), S: par(salles), D: Object.fromEntries(dispos.map(d => [d.prof_id, d])) };
 }
 const hm = t => t.slice(0, 5), heures = c => { const [a, b] = [c.debut, c.fin].map(t => +t.slice(0, 2) + +t.slice(3, 5) / 60); return b - a; };
 const charger = (du, au) => lireTout(() => sb.from("creneaux").select("*").gte("jour", du).lte("jour", au).order("jour").order("id"));
@@ -122,10 +125,16 @@ const memeSerie = (x, y) => x.affectation_id === y.affectation_id && indice(x.jo
 function series(l) { const r = []; for (const c of l) { const g = r.find(g => memeSerie(g[0], c)); g ? g.push(c) : r.push([c]); } return r; }
 const courte = i => fmt(i, { day: "numeric", month: "short" });
 const avisBrouillon = (n, ou, v) => n ? `<div class="avis sans-print"><div class="row"><span>${s(n, "séance")} en brouillon ${ou} : les étudiants ne les voient pas encore.</span>${peut() ? `<button class="btn petit" data-a="publier">Publier ${v}</button>` : ""}</div></div>` : "";
-const enTete = t => `<div class="tete" style="margin-top:20px"><h2>${esc([R.N[E.niveau]?.code, E.campus === "DAKAR" ? "DAKAR" : "", E.groupe, E.filiere].filter(Boolean).join(" "))}, ${t}</h2>${peut() && E.du ? '<button class="btn" data-a="ajouter">Ajouter un cours</button>' : ""}</div>`;
+const enTete = t => `<div class="tete" style="margin-top:20px"><h2>${esc([R.N[E.niveau]?.code, E.campus === "DAKAR" ? "DAKAR" : "", E.groupe, E.filiere].filter(Boolean).join(" "))}, ${t}</h2>${peut() && E.du ? `<div class="row">${E.vue === "periode" ? '<button class="btn sec" data-a="auto">Programmation automatique</button>' : ""}<button class="btn" data-a="ajouter">Ajouter un cours</button></div>` : ""}</div>`;
+// disponibilités du prof : hors des heures données, ou cours placé automatiquement sans réponse du prof
+function puceDispo(a, l) {
+  const d = R.D[a.prof_id]; if (a.aDefinir) return "";
+  if (d) return l.some(c => c.statut === "PREVU" && !couvre(d.plages, indice(c.jour), hm(c.debut), hm(c.fin))) ? '<br><span class="puce err">Hors disponibilité</span>' : "";
+  return l.some(c => c.auto && !c.publie) ? '<br><span class="puce att" style="white-space:normal;border-radius:8px">Disponibilité à confirmer</span>' : "";
+}
 function carte(c, l, detail) {                                           // l : la séance, ou toutes celles de la série
   const a = R.A[c.affectation_id], k = l.flatMap(x => conflits(x, E.cren)), avec = [...new Set(E.cren.filter(y => y.affectation_id !== c.affectation_id && y.jour === c.jour && y.statut === c.statut && commun(c, y)).map(y => nomClasse(R.A[y.affectation_id])))];
-  return `<button class="evt ${l.every(x => x.statut === "DEPROGRAMME") ? "annule" : ""} ${l.every(x => x.publie) ? "" : "brouillon"} ${k.length ? "conflit" : ""}" data-a="ouvrir" data-id="${c.id}" ${k.length ? `title="${esc(resume(k).join("\n"))}"` : ""}>${hm(c.debut)} à ${hm(c.fin)}<br><span class="rond" style="--c:${couleur(a)}"></span><b>${esc(a.module)}</b><br>${esc(a.prof)}<br>${esc(nomClasse(a))}${avec.length ? `<br>Cours commun avec ${esc(avec.join(", "))}` : ""}<br>${esc(nomSalle(R.S[c.salle_id]) || "Salle à préciser")}${c.type !== "COURS" ? `<br><span class="puce">${esc(c.type)}</span>` : ""}${detail}${l.every(x => x.publie) ? "" : "<br>Brouillon"}${k.length ? `<br><span class="puce err">${k.some(x => x.dur) ? "Doublon" : "Classe déjà en cours"}</span>` : ""}</button>`;
+  return `<button class="evt ${l.every(x => x.statut === "DEPROGRAMME") ? "annule" : ""} ${l.every(x => x.publie) ? "" : "brouillon"} ${k.length ? "conflit" : ""}" data-a="ouvrir" data-id="${c.id}" ${k.length ? `title="${esc(resume(k).join("\n"))}"` : ""}>${hm(c.debut)} à ${hm(c.fin)}<br><span class="rond" style="--c:${couleur(a)}"></span><b>${esc(a.module)}</b><br>${esc(a.prof)}<br>${esc(nomClasse(a))}${avec.length ? `<br>Cours commun avec ${esc(avec.join(", "))}` : ""}<br>${esc(nomSalle(R.S[c.salle_id]) || "Salle à préciser")}${c.type !== "COURS" ? `<br><span class="puce">${esc(c.type)}</span>` : ""}${detail}${l.every(x => x.publie) ? "" : "<br>Brouillon"}${k.length ? `<br><span class="puce err">${k.some(x => x.dur) ? "Doublon" : "Classe déjà en cours"}</span>` : ""}${puceDispo(a, l)}</button>`;
 }
 const colonnes = l => `<div class="semaine" style="--n:${l.length}">${l.map(([t, auj, h]) => `<section class="jour ${auj ? "auj" : ""} ${h ? "" : "libre"}"><h3>${t}</h3>${h}</section>`).join("")}</div>`;
 function vuePeriode(se) {
@@ -182,6 +191,15 @@ const V = {
         ${moi.role === "ASSISTANT" ? '<p class="petit-txt">Votre compte ne voit que les cours de vos niveaux : une salle peut être prise par un autre niveau.</p>' : ""}</form>
       <div class="panel defile" style="margin-top:16px"><table><tr><th>Salle</th><th>Places</th><th>Équipement</th><th></th></tr>${parSite(sallesCampus(), (site, l) => `<tr><th colspan="4" scope="rowgroup">${esc(site)}, ${s(l.length, "salle")}</th></tr>` + l.map(x => `<tr><td><b>${esc(x.nom)}</b>${x.actif ? "" : ' <span class="puce err">Fermée</span>'}</td><td>${x.capacite || "À compléter"}</td><td>${esc(x.equipement)}</td><td>${peut() ? `<button class="btn sec petit" data-a="salle" data-id="${x.id}" aria-label="Modifier ${esc(nomSalle(x))}">Modifier</button>` : ""}</td></tr>`).join(""))}</table></div>`;
   },
+  async disponibilites() {
+    const sem = Object.values(R.A).filter(a => a.niveau === E.niveau).map(a => a.semestre.annee).sort().at(-1), P = new Map();
+    for (const a of duNiveau()) if (a.semestre.annee === sem && !a.aDefinir) (P.get(a.prof_id) || P.set(a.prof_id, { a, m: new Set() }).get(a.prof_id)).m.add(a.module);
+    const l = [...P].sort(([, x], [, y]) => (x.a.nomProf + x.a.prenomProf).localeCompare(y.a.nomProf + y.a.prenomProf, "fr")), n = l.filter(([id]) => R.D[id]).length;
+    return `<div class="tete"><h2>Disponibilités des professeurs</h2></div><div class="panel"><div class="actions-form">${choixNiveau()}</div>
+      <p><b>${n} professeur${n > 1 ? "s" : ""} sur ${l.length}</b> ${n > 1 ? "ont donné leurs" : "a donné ses"} disponibilités pour ce niveau. Chacun peut les remplir avec son lien personnel, bouton « Mes disponibilités ». Elles servent à la programmation automatique, sur tous les campus.</p>
+      ${l.length ? `<ul class="liste">${l.map(([id, { a, m }]) => { const d = R.D[id]; return `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:220px"><b>${esc(`${a.civ} ${a.prenomProf} ${a.nomProf}`.replace(/ +/g, " ").trim())}</b> <span class="puce ${d ? "ok" : "att"}">${d ? d.par_prof ? "Rempli par le professeur" : "Saisi par la programmation" : "Pas encore de réponse"}</span><br>
+        <span class="petit-txt">${esc([...m].join(", "))}${d ? `<br>${esc(texteDispo(d.plages))}${d.note ? `<br>Remarque : ${esc(d.note)}` : ""}` : ""}</span></div>${peut() ? `<button class="btn sec petit" data-a="dispo" data-id="${id}">${d ? "Modifier" : "Saisir"}</button>` : ""}</li>`; }).join("")}</ul>` : '<p class="vide">Aucun professeur attribué à ce niveau.</p>'}</div>`;
+  },
   async liens() {
     const c = new Map(); for (const a of duNiveau().filter(a => a.semestre.date_debut)) for (const g of atomes(a.groupe)) { const f = filieres(a.filieres); for (const x of f.length ? f : [""]) c.set(g + "|" + x, [g, x]); }
     const l = [...c.values()].sort((a, b) => a.join().localeCompare(b.join(), "fr", { numeric: true }));
@@ -191,7 +209,7 @@ const V = {
       ${l.length ? `<ul class="liste">${l.map(([g, f]) => `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:160px"><b>${esc(R.N[E.niveau].code)} ${esc(g)}</b> ${esc(f || "(toute la classe)")}</div><button class="btn sec petit" data-a="lien" data-v="copier" data-g="${esc(g)}" data-fil="${esc(f)}">Copier</button><button class="btn sec petit" data-a="lien" data-v="wa" data-g="${esc(g)}" data-fil="${esc(f)}">WhatsApp</button></li>`).join("")}</ul>` : '<p class="vide">Aucune classe en cours pour ce niveau.</p>'}</div>`;
   },
 };
-const MENU = { emploi: "Emploi du temps", volumes: "Volumes horaires", salles: "Salles", liens: "Liens des classes" };
+const MENU = { emploi: "Emploi du temps", volumes: "Volumes horaires", disponibilites: "Disponibilités", salles: "Salles", liens: "Liens des classes" };
 const page = () => Object.hasOwn(MENU, location.hash.slice(1)) ? location.hash.slice(1) : "emploi";
 let tour = 0;
 async function dessiner(entree) {
@@ -264,10 +282,13 @@ async function reste() {
 $("#dlg-form").onchange = e => {
   if (F?.sorte === "export" && e.target.name === "sem") return void choisirSemestre();
   if (F?.sorte === "export" && e.target.name === "image") $('#champs [name="cachet"]').checked = true;
+  if (F?.sorte === "auto") { F.plan = null; $("#bilan-auto").innerHTML = ""; erreur(""); $("#dlg-oui").textContent = "Calculer"; }
   if (F?.sorte !== "cours") return;
   F.force = ""; erreur(""); $("#dlg-oui").textContent = "Enregistrer";
   const v = saisie(), a = R.A[F.x?.affectation_id || v.affectation_id];
   if (["affectation_id", "debut"].includes(e.target.name) && v.debut && !F.x) $('#champs [name="fin"]').value = plusTard(v.debut, +a.heures_seance);
+  if (e.target.name === "jds" && F.serie && !F.dates) for (const [n, c] of [["du", F.serie[0]], ["au", F.serie.at(-1)]]) $(`#champs [name="${n}"]`).value = plus(c.jour, +v.jds - indice(F.x.jour));   // le cours change de jour : aucune séance perdue
+  if (["du", "au"].includes(e.target.name)) F.dates = true;
   if (e.target.name === "au") F.au = true;
   if (e.target.name === "affectation_id") { F.au = false; const p = [E.du, a.du].sort().at(-1); if (E.vue === "periode") $('#champs [name="du"]').value = p; reunis(); }
   compter(); if (!F.x) reste();
@@ -277,7 +298,7 @@ const occupe = async f => { const b = [...$("#dlg").querySelectorAll("button")];
 const verif = ({ error, data }) => { if (error) throw error; return data; };
 // le cours et ceux des semaines suivantes, même module, même jour de semaine, même heure
 async function suite(x) { return (await lireTout(() => sb.from("creneaux").select("*").eq("affectation_id", x.affectation_id).gte("jour", x.jour).order("jour").order("id"))).filter(c => c.debut === x.debut && ecart(x.jour, c.jour) % 7 === 0); }
-$("#dlg-form").onsubmit = e => { e.preventDefault(); occupe({ salle: enregistrerSalle, cours: enregistrerCours, export: exporter }[F.sorte]); };
+$("#dlg-form").onsubmit = e => { e.preventDefault(); occupe({ salle: enregistrerSalle, cours: enregistrerCours, export: exporter, dispo: enregistrerDispo, auto: programmer }[F.sorte]); };
 async function enregistrerCours() {
   const v = saisie(), x = F.x; if (!peut()) return;
   if (v.fin <= v.debut) return erreur("L'heure de fin doit être après l'heure de début.");
@@ -322,6 +343,10 @@ $("#dlg-suppr").onclick = () => occupe(async () => {
     if (!confirm(`Supprimer ${nomSalle(F.x)} ? Les cours prévus dans cette salle resteront, sans salle.`)) return;
     verif(await sb.from("salles").delete().eq("id", F.x.id)); await referentiel(); $("#dlg").close(); annoncer("Salle supprimée."); return dessiner();
   }
+  if (F.sorte === "dispo") {
+    if (!confirm(`Effacer les disponibilités de ${F.x.prof} ? Il sera considéré comme disponible partout, à confirmer.`)) return;
+    verif(await sb.from("disponibilites").delete().eq("prof_id", F.x.prof_id)); await referentiel(); $("#dlg").close(); annoncer("Disponibilités effacées."); return dessiner();
+  }
   const l = F.serie ? E.cren.filter(c => [F.x.affectation_id, ...avec()].some(id => memeSerie(c, { ...F.x, affectation_id: id }))) : await concernees(saisie().suite);
   if (!confirm(`Supprimer ${s(l.length, "séance")} de l'emploi du temps ? ${l.some(c => c.publie) ? "Le cours est publié : pour prévenir les étudiants, utiliser plutôt « Déprogrammer ». " : ""}La suppression est définitive.`)) return;
   for (let i = 0; i < l.length; i += 80) verif(await sb.from("creneaux").delete().in("id", l.slice(i, i + 80).map(c => c.id))); $("#dlg").close(); annoncer(`${s(l.length, "séance")} supprimée${l.length > 1 ? "s" : ""}.`); dessiner();
@@ -339,6 +364,60 @@ async function enregistrerSalle() {
   const r = F.x ? await sb.from("salles").update(o).eq("id", F.x.id) : await sb.from("salles").insert(o);
   if (r.error?.code === "23505") return erreur("Cette salle existe déjà sur ce site."); verif(r);
   await referentiel(); $("#dlg").close(); annoncer("Salle enregistrée."); dessiner();
+}
+
+// ================================================================ disponibilités et programmation automatique
+function fenetreDispo(id) {
+  const a = duNiveau().find(a => a.prof_id === id), d = R.D[id]; F = { sorte: "dispo", x: a };
+  $("#champs").innerHTML = `<p class="large" style="margin:0">Cocher tous les moments où le professeur peut faire cours. Une séance de 4 H le matin demande les deux premières cases.</p><div class="large defile" id="grille">${grilleDispo(d?.plages)}</div>` + champ("note", "Remarque (facultatif)", `<input name="note" maxlength="300" value="${esc(d?.note)}" placeholder="Ex. : absent du 1er au 15 février">`, 1);
+  $("#dlg-oui").hidden = false; $("#dlg-deprog").hidden = true; $("#dlg-suppr").hidden = !d; ouvrirDlg("Disponibilités de " + a.prof);
+}
+async function enregistrerDispo() {
+  const plages = lireGrille($("#grille")); if (!plages.length) return erreur("Cocher au moins un moment.");
+  verif(await sb.from("disponibilites").upsert({ prof_id: F.x.prof_id, plages, note: saisie().note.trim(), par_prof: false, updated_at: new Date().toISOString() }, { onConflict: "prof_id" }));
+  await referentiel(); $("#dlg").close(); annoncer("Disponibilités enregistrées."); dessiner();
+}
+const CLE_CONGES = "ensup-jours-sans-cours";                             // gardés sur cet ordinateur
+// « 10/03/2027, 01/04/2027 au 05/04/2027 » : ensemble de dates, ou null si une partie n'est pas lisible
+function joursSansCours(t) {
+  const r = new Set(), lire = x => { const m = x.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/), i = m && `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; return i && estDate(i) ? i : null; };
+  for (const p of t.split(/[,;\n]/).filter(x => x.trim())) { const [a, b] = p.split(/\s+au\s+/i).map(lire), z = p.match(/\sau\s/i) ? b : a; if (!a || !z || z < a || ecart(a, z) > 200) return null; for (let j = a; j <= z; j = plus(j, 1)) r.add(j); }
+  return r;
+}
+const semAuto = () => duSemestre().find(x => x.id === E.semestre), modulesAuto = () => duNiveau().filter(a => a.semestre_id === E.semestre);
+function fenetreAuto() {
+  const se = semAuto(); if (!se?.date_debut || !se.date_fin) return annoncer("Choisir d'abord le début et la fin de la période, puis « Enregistrer la période ».", true);
+  if (se.date_fin <= auj()) return annoncer("Cette période est terminée. Changer sa date de fin avant de programmer.", true);
+  const L = modulesAuto(), P = new Set(L.filter(a => !a.aDefinir).map(a => a.prof_id)), sans = [...P].filter(p => !R.D[p]).length, dejaAuto = E.cren.filter(c => c.auto && !c.publie && c.jour > auj()).length, sd = typeSem() === "SAM-DIM";
+  F = { sorte: "auto", plan: null };
+  $("#champs").innerHTML = `<div class="large"><p style="margin:0"><b>${esc(R.N[E.niveau].code)}, ${esc(se.nom)}</b> : ${s(L.length, "module")}, toutes les classes. Seules les heures qui restent à programmer sont placées. Les cours déjà saisis à la main ou publiés ne bougent pas.</p>
+      <p class="petit-txt">${sd ? "Samedi et dimanche, de 8 h à 20 h" : "Du lundi au samedi, de 8 h à 17 h"}. 2 séances par jour au plus pour une classe. Salles du campus de ${VILLES[E.campus]}.</p>
+      ${sans ? `<p class="petit-txt">${s(sans, "professeur")} sur ${P.size} sans disponibilités : leurs cours seront placés « à confirmer ». <a href="#disponibilites" onclick="$('#dlg').close()">Voir les disponibilités</a></p>` : ""}</div>`
+    + champ("du", "Programmer à partir du", `<input type="date" name="du" required min="${plus(auj(), 1)}" max="${se.date_fin}" value="${[se.date_debut, plus(auj(), 1)].sort().at(-1)}">`) + champ("fin", "Jusqu'au", `<input type="date" value="${se.date_fin}" disabled>`)
+    + champ("conges", "Jours sans cours (facultatif)", `<input name="conges" value="${esc(localStorage.getItem(CLE_CONGES))}" placeholder="10/03/2027, 01/04/2027 au 05/04/2027">`, 1)
+    + '<label class="chk large"><input type="checkbox" name="reunir" checked>Réunir les filières d\'un même groupe qui ont le même module avec le même professeur (une seule salle, un seul horaire)</label>'
+    + (dejaAuto ? `<label class="chk large"><input type="checkbox" name="refaire" checked>Recalculer les ${s(dejaAuto, "séance")} déjà placées automatiquement et jamais modifiées</label>` : "") + '<div id="bilan-auto" class="large" role="status"></div>';
+  $("#dlg-oui").hidden = false; $("#dlg-deprog").hidden = $("#dlg-suppr").hidden = true; ouvrirDlg("Programmation automatique"); $("#dlg-oui").textContent = "Calculer";
+}
+// premier clic : calcul et bilan ; second clic : enregistrement en brouillon
+async function programmer() {
+  if (F.plan) {
+    const n = verif(await sb.rpc("programmer_auto", { p_semestre: E.semestre, p_refaire: F.plan.refaire, p_lignes: F.plan.lignes }));
+    $("#dlg").close(); annoncer(`${s(n, "séance")} en brouillon. Cliquer sur un cours pour l'ajuster, puis publier.`); return dessiner();
+  }
+  const v = saisie(), se = semAuto(), sansCours = joursSansCours(v.conges); if (!sansCours) return erreur("Jours sans cours : écrire par exemple 10/03/2027, 01/04/2027 au 05/04/2027.");
+  localStorage.setItem(CLE_CONGES, v.conges.trim()); erreur(""); $("#bilan-auto").innerHTML = "<p>Calcul en cours...</p>";
+  await referentiel();                                                   // disponibilités et modules du moment
+  const L = modulesAuto(), propres = new Set(L.map(a => a.id)), refaire = !!v.refaire, enleve = c => refaire && propres.has(c.affectation_id) && c.auto && !c.publie && c.jour > auj();
+  // les heures déjà programmées avant la date de départ comptent aussi dans le volume
+  const [autour, siennes] = await Promise.all([charger(v.du, se.date_fin), creneauxDe([...propres])]), seances = [...new Map([...autour, ...siennes].map(c => [c.id, c])).values()].filter(c => !enleve(c));
+  await new Promise(r => setTimeout(r, 30));                             // laisser l'écran afficher « Calcul en cours »
+  const r = programmerAuto({ modules: L, A: R.A, seances, salles: sallesCampus().filter(x => x.actif), dispos: Object.fromEntries(Object.values(R.D).map(d => [d.prof_id, d.plages])), du: v.du, au: se.date_fin, sansCours, type: typeSem(), campus: a => campusDe(R.N[a.niveau].code), reunir: !!v.reunir });
+  const h = r.lignes.reduce((n, c) => n + heures(c), 0), manque = r.manque.reduce((n, x) => n + x.h * x.classes, 0), poses = new Set(r.lignes.map(c => c.affectation_id)), aNommer = L.filter(a => a.aDefinir && poses.has(a.id)).length;
+  $("#bilan-auto").innerHTML = !r.modules ? "<p>Toutes les heures de ce semestre sont déjà programmées.</p>" : `<p><b>${s(r.lignes.length, "séance")} à placer, ${nb(h)} H</b> sur ${nb(h + manque)} H restantes, pour ${s(poses.size, "module")}. Aucun doublon.${r.communs && poses.size ? ` ${r.communs} cours commun${r.communs > 1 ? "s" : ""} à plusieurs filières.` : ""}</p>
+    ${aNommer ? `<p class="petit-txt">${s(aNommer, "module")} sans professeur nommé : vérifier l'horaire quand il sera connu.</p>` : ""}
+    ${r.manque.length ? `<div class="avis" style="margin:0"><b>${nb(manque)} H à placer à la main</b><ul style="margin:6px 0 0;padding-left:18px;max-height:220px;overflow:auto">${r.manque.map(x => `<li>${esc(x.a.module)}, ${esc(nomClasse(x.a))}, ${esc(x.a.prof)} : ${nb(x.h)} H, ${esc(x.raison)}.</li>`).join("")}</ul></div>` : ""}`;
+  if (r.lignes.length) { F.plan = { lignes: r.lignes, refaire }; $("#dlg-oui").textContent = "Enregistrer en brouillon"; }
 }
 
 // ================================================================ export Word au format ENSUP (export-emploi.js)
@@ -397,7 +476,7 @@ async function exporter() {
 // ================================================================ actions
 const A = {
   nav: d => { E.sem = +d.v ? plus(E.du, +d.v) : auj(); dessiner(); },
-  exporter: () => fenetreExport(), imprimer: () => print(), ajouter: () => fenetreCours(), ouvrir: d => fenetreCours(E.cren.find(c => c.id === d.id)), salle: d => fenetreSalle(R.S[d.id]),
+  exporter: () => fenetreExport(), imprimer: () => print(), ajouter: () => fenetreCours(), auto: () => fenetreAuto(), dispo: d => fenetreDispo(d.id), ouvrir: d => fenetreCours(E.cren.find(c => c.id === d.id)), salle: d => fenetreSalle(R.S[d.id]),
   campus: d => { if (E.campus === d.v) return; allerCampus(d.v); dessiner(); },
   vue: d => { if (E.vue === d.v) return; E.vue = d.v; if (d.v === "semaine" && E.du && (E.sem < E.du || E.au && E.sem > E.au)) E.sem = E.du; dessiner(); },
   async periode() {
