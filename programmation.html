@@ -196,9 +196,9 @@ const V = {
     for (const a of duNiveau()) if (a.semestre.annee === sem && !a.aDefinir) (P.get(a.prof_id) || P.set(a.prof_id, { a, m: new Set() }).get(a.prof_id)).m.add(a.module);
     const l = [...P].sort(([, x], [, y]) => (x.a.nomProf + x.a.prenomProf).localeCompare(y.a.nomProf + y.a.prenomProf, "fr")), n = l.filter(([id]) => R.D[id]).length;
     return `<div class="tete"><h2>Disponibilités des professeurs</h2></div><div class="panel"><div class="actions-form">${choixNiveau()}</div>
-      <p><b>${n} professeur${n > 1 ? "s" : ""} sur ${l.length}</b> ${n > 1 ? "ont donné leurs" : "a donné ses"} disponibilités pour ce niveau. Chacun peut les remplir avec son lien personnel, bouton « Mes disponibilités ». Elles servent à la programmation automatique, sur tous les campus.</p>
-      ${l.length ? `<ul class="liste">${l.map(([id, { a, m }]) => { const d = R.D[id]; return `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:220px"><b>${esc(`${a.civ} ${a.prenomProf} ${a.nomProf}`.replace(/ +/g, " ").trim())}</b> <span class="puce ${d ? "ok" : "att"}">${d ? d.par_prof ? "Rempli par le professeur" : "Saisi par la programmation" : "Pas encore de réponse"}</span><br>
-        <span class="petit-txt">${esc([...m].join(", "))}${d ? `<br>${esc(texteDispo(d.plages))}${d.note ? `<br>Remarque : ${esc(d.note)}` : ""}` : ""}</span></div>${peut() ? `<button class="btn sec petit" data-a="dispo" data-id="${id}">${d ? "Modifier" : "Saisir"}</button>` : ""}</li>`; }).join("")}</ul>` : '<p class="vide">Aucun professeur attribué à ce niveau.</p>'}</div>`;
+      <p><b>${n} professeur${n > 1 ? "s" : ""} sur ${l.length}</b> ${n > 1 ? "ont donné leurs" : "a donné ses"} disponibilités pour ce niveau. « Demander » prépare un message avec le lien personnel du professeur : il coche ses heures lui-même, sans compte. Elles servent à la programmation automatique, sur tous les campus.</p>
+      ${l.length ? `<ul class="liste">${l.map(([id, { a, m }]) => { const d = R.D[id]; return `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:220px"><b>${esc(`${a.civ} ${a.prenomProf} ${a.nomProf}`.replace(/ +/g, " ").trim())}</b> <span class="puce ${d ? "ok" : "att"}">${d ? d.par_prof ? "Rempli par le professeur" : "Saisi par la programmation" : "Pas encore de réponse"}</span>${!d && demandes()[id] ? ` <span class="petit-txt">Demandé le ${demandes()[id]}</span>` : ""}<br>
+        <span class="petit-txt">${esc([...m].join(", "))}${d ? `<br>${esc(texteDispo(d.plages))}${d.note ? `<br>Remarque : ${esc(d.note)}` : ""}` : ""}</span></div>${peut() ? `<button class="btn ${d ? "sec " : ""}petit" data-a="demander" data-id="${id}" aria-label="Demander ses disponibilités à ${esc(a.prof)}">Demander</button><button class="btn sec petit" data-a="dispo" data-id="${id}">${d ? "Modifier" : "Saisir"}</button>` : ""}</li>`; }).join("")}</ul>` : '<p class="vide">Aucun professeur attribué à ce niveau.</p>'}</div>`;
   },
   async liens() {
     const c = new Map(); for (const a of duNiveau().filter(a => a.semestre.date_debut)) for (const g of atomes(a.groupe)) { const f = filieres(a.filieres); for (const x of f.length ? f : [""]) c.set(g + "|" + x, [g, x]); }
@@ -265,7 +265,9 @@ function reunis() {
 }
 const avec = () => new FormData($("#dlg-form")).getAll("avec");
 const dates = v => { const r = []; if (!estDate(v.du) || !estDate(v.au)) return r; for (const k of String(v.jds).split(",")) for (let j = plus(v.du, (+k - indice(v.du) + 7) % 7), n = 0; j <= v.au && n < 60; j = plus(j, 7), n++) r.push(j); return r.sort(); };
-function compter() { const e = $("#compte"); if (!e) return; const v = saisie(), l = F.x && !v.jds ? F.serie.map(c => c.jour) : dates(v), h = v.fin > v.debut ? heures(v) : 0; e.textContent = l.length ? `${s(l.length, "séance")}${h ? `, ${nb(l.length * h)} H` : ""}, du ${courte(l[0])} au ${courte(l.at(-1))}` : "Aucune séance entre ces deux dates pour ce jour."; }
+// un cours modifié garde ses trous (congés, dates enlevées) : seules les dates ajoutées avant ou après sont nouvelles
+const datesSerie = v => { const l = F.serie.map(c => plus(c.jour, +v.jds - indice(F.x.jour))); return dates(v).filter(j => l.includes(j) || j < l[0] || j > l.at(-1)); };
+function compter() { const e = $("#compte"); if (!e) return; const v = saisie(), l = F.x && !v.jds ? F.serie.map(c => c.jour) : F.serie ? datesSerie(v) : dates(v), h = v.fin > v.debut ? heures(v) : 0; e.textContent = l.length ? `${s(l.length, "séance")}${h ? `, ${nb(l.length * h)} H` : ""}, du ${courte(l[0])} au ${courte(l.at(-1))}` : "Aucune séance entre ces deux dates pour ce jour."; }
 // heures déjà programmées du module choisi, et nombre de semaines pour finir le volume
 async function reste() {
   const id = F.x?.affectation_id || saisie().affectation_id, a = R.A[id]; if (!a) return;
@@ -282,6 +284,7 @@ async function reste() {
 $("#dlg-form").onchange = e => {
   if (F?.sorte === "export" && e.target.name === "sem") return void choisirSemestre();
   if (F?.sorte === "export" && e.target.name === "image") $('#champs [name="cachet"]').checked = true;
+  if (F?.sorte === "demande" && e.target.name === "limite") { const z = $('#champs [name="message"]'), l = dateLimite(e.target.value), a = phraseLimite(F.limite), b = phraseLimite(l); z.value = a ? z.value.replace(a, b) : z.value.replace("vos disponibilités.", `vos disponibilités${b}.`); F.limite = l; }
   if (F?.sorte === "auto") { F.plan = null; $("#bilan-auto").innerHTML = ""; erreur(""); $("#dlg-oui").textContent = "Calculer"; }
   if (F?.sorte !== "cours") return;
   F.force = ""; erreur(""); $("#dlg-oui").textContent = "Enregistrer";
@@ -298,7 +301,7 @@ const occupe = async f => { const b = [...$("#dlg").querySelectorAll("button")];
 const verif = ({ error, data }) => { if (error) throw error; return data; };
 // le cours et ceux des semaines suivantes, même module, même jour de semaine, même heure
 async function suite(x) { return (await lireTout(() => sb.from("creneaux").select("*").eq("affectation_id", x.affectation_id).gte("jour", x.jour).order("jour").order("id"))).filter(c => c.debut === x.debut && ecart(x.jour, c.jour) % 7 === 0); }
-$("#dlg-form").onsubmit = e => { e.preventDefault(); occupe({ salle: enregistrerSalle, cours: enregistrerCours, export: exporter, dispo: enregistrerDispo, auto: programmer }[F.sorte]); };
+$("#dlg-form").onsubmit = e => { e.preventDefault(); occupe({ salle: enregistrerSalle, cours: enregistrerCours, export: exporter, dispo: enregistrerDispo, demande: envoyerDemande, auto: programmer }[F.sorte]); };
 async function enregistrerCours() {
   const v = saisie(), x = F.x; if (!peut()) return;
   if (v.fin <= v.debut) return erreur("L'heure de fin doit être après l'heure de début.");
@@ -376,6 +379,24 @@ async function enregistrerDispo() {
   const plages = lireGrille($("#grille")); if (!plages.length) return erreur("Cocher au moins un moment.");
   verif(await sb.from("disponibilites").upsert({ prof_id: F.x.prof_id, plages, note: saisie().note.trim(), par_prof: false, updated_at: new Date().toISOString() }, { onConflict: "prof_id" }));
   await referentiel(); $("#dlg").close(); annoncer("Disponibilités enregistrées."); dessiner();
+}
+// demande envoyée au professeur : message modifiable, avec son lien personnel
+const CLE_DEMANDES = "ensup-demandes-dispo";                             // dates des demandes, gardées sur cet ordinateur
+const demandes = () => JSON.parse(localStorage.getItem(CLE_DEMANDES) || "{}");
+const dateLimite = i => i ? fmt(i, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "";
+async function fenetreDemande(id) {
+  const a = duNiveau().find(a => a.prof_id === id), [p] = verif(await sb.from("profs").select("telephone, jeton, actif").eq("id", id));
+  if (!p?.actif) return annoncer("Ce professeur est désactivé : son lien ne marche pas.", true);
+  const u = new URL("./", location.href); u.hash = `prof=${p.jeton}&dispo`; const jusqu = plus(auj(), 7);
+  F = { sorte: "demande", x: a, tel: numeroWa(p.telephone), limite: dateLimite(jusqu) };
+  $("#champs").innerHTML = champ("limite", "Réponse attendue au plus tard le", `<input type="date" name="limite" min="${auj()}" value="${jusqu}">`)
+    + champ("message", "Message (modifiable)", `<textarea name="message" rows="15" required>${esc(messageDispo({ civ: a.civ, nom: a.nomProf, annee: a.semestre.annee, limite: F.limite, lien: u.href }))}</textarea>`, 1)
+    + `<p class="large petit-txt" style="margin:0">${F.tel ? "WhatsApp s'ouvre sur le numéro du professeur, message prêt à envoyer." : "Aucun numéro enregistré pour ce professeur : WhatsApp demandera de choisir le contact."} Pour un e-mail, copier le message.</p><div class="large"><button class="btn sec petit" type="button" data-a="copierDemande">Copier le message</button></div>`;
+  $("#dlg-oui").hidden = false; $("#dlg-deprog").hidden = $("#dlg-suppr").hidden = true; ouvrirDlg("Demander ses disponibilités à " + a.prof); $("#dlg-oui").textContent = "Ouvrir WhatsApp";
+}
+function noterDemande() { localStorage.setItem(CLE_DEMANDES, JSON.stringify({ ...demandes(), [F.x.prof_id]: fmt(auj(), { day: "2-digit", month: "2-digit", year: "numeric" }) })); $("#dlg").close(); dessiner(); }
+function envoyerDemande() {
+  window.open(`https://wa.me/${F.tel}?text=${encodeURIComponent(saisie().message)}`, "_blank", "noopener"); noterDemande(); annoncer("Message prêt dans WhatsApp : il reste à l'envoyer.");
 }
 const CLE_CONGES = "ensup-jours-sans-cours";                             // gardés sur cet ordinateur
 // « 10/03/2027, 01/04/2027 au 05/04/2027 » : ensemble de dates, ou null si une partie n'est pas lisible
@@ -476,7 +497,9 @@ async function exporter() {
 // ================================================================ actions
 const A = {
   nav: d => { E.sem = +d.v ? plus(E.du, +d.v) : auj(); dessiner(); },
-  exporter: () => fenetreExport(), imprimer: () => print(), ajouter: () => fenetreCours(), auto: () => fenetreAuto(), dispo: d => fenetreDispo(d.id), ouvrir: d => fenetreCours(E.cren.find(c => c.id === d.id)), salle: d => fenetreSalle(R.S[d.id]),
+  exporter: () => fenetreExport(), imprimer: () => print(), ajouter: () => fenetreCours(), auto: () => fenetreAuto(), dispo: d => fenetreDispo(d.id), demander: d => fenetreDemande(d.id),
+  async copierDemande() { const t = saisie().message; try { await navigator.clipboard.writeText(t); } catch (_) { return erreur("Copie refusée par le navigateur : sélectionner le message et le copier."); } noterDemande(); annoncer("Message copié."); },
+  ouvrir: d => fenetreCours(E.cren.find(c => c.id === d.id)), salle: d => fenetreSalle(R.S[d.id]),
   campus: d => { if (E.campus === d.v) return; allerCampus(d.v); dessiner(); },
   vue: d => { if (E.vue === d.v) return; E.vue = d.v; if (d.v === "semaine" && E.du && (E.sem < E.du || E.au && E.sem > E.au)) E.sem = E.du; dessiner(); },
   async periode() {

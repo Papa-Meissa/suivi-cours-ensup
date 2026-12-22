@@ -1026,11 +1026,6 @@ async function ouvrirParam(majSemestres = true) {
 }
 // professor's personal link: the page address + his secret; sent by the assistant from his own WhatsApp
 const lienProf = jeton => location.origin + location.pathname + "#prof=" + jeton;
-function numeroWa(tel) {
-  let n = String(tel || "").replace(/\D/g, "").replace(/^00/, "");
-  if (n.length === 9) n = "221" + n;   // Senegalese number typed without the country code
-  return n;
-}
 function brancherLiensProfs(lignes) {
   $("#p-table").querySelectorAll("[data-lien]").forEach(b => b.onclick = async () => {
     const r = lignes[+b.dataset.j], qui = `${r.civilite} ${r.nom}`, lien = lienProf(r.jeton);
@@ -1116,6 +1111,7 @@ async function portailProf() {
   PF.d = data; if (!PF.date) PF.date = data.aujourdhui;
   $("#pf-bonjour").textContent = `Bonjour ${data.prof.civilite} ${data.prof.nom}`;
   $("#pf-intro").textContent = "Avant de quitter la salle, indiquez ce qui a été fait pendant le cours. L'assistant de suivi le reporte ensuite dans le tableau de la semaine.";
+  if (PF.dispo && /&dispo\b/.test(location.hash)) { $("#pf-intro").textContent = "Le service de la programmation prépare les emplois du temps et a besoin de vos disponibilités."; return dispoProf(); }   // link sent by the scheduler
   listeCoursProf();
 }
 // modules running in the week of the chosen date, same rule as the weekly entry (dates, remaining volume)
