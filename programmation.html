@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Programmation | ENSUP Afrique</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
+<link rel="stylesheet" href="commun.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js"></script>
+</head>
+<body>
+<header>
+  <div class="logo" role="img" aria-label="ENSUP Afrique"></div>
+  <h1>Programmation des cours</h1>
+  <a href="./" id="retour">Suivi des cours</a>
+  <span id="qui" class="petit-txt"></span>
+  <button class="btn sec petit" id="sortir">Se déconnecter</button>
+</header>
+<nav id="menu" aria-label="Rubriques"></nav>
+<main id="vue"><p class="vide">Chargement...</p></main>
+
+<dialog id="dlg" aria-labelledby="dlg-titre">
+  <form id="dlg-form">
+    <h2 id="dlg-titre"></h2>
+    <div id="champs"></div>
+    <div id="dlg-err" role="alert"></div>
+    <div class="row"><button class="btn" type="submit" id="dlg-oui">Enregistrer</button><button class="btn sec" type="button" id="dlg-non">Fermer</button>
+      <button class="btn sec" type="button" id="dlg-deprog"></button><button class="btn del pousse" type="button" id="dlg-suppr">Supprimer</button></div>
+  </form>
+</dialog>
+<div id="annonce" role="status"><span></span></div>
+
+<script src="commun.js"></script>
+<script src="export-emploi.js"></script>
+<script>
+// Espace programmation : emplois du temps, salles, volumes, liens des classes.
+// Droits (appliqués par la base) : PROGRAMMATION et ADMIN écrivent, ASSISTANT déprogramme ou rétablit, DIRECTION consulte.
+const sb = supabase.createClient(CONFIG.url, CONFIG.cle);
+const TYPES = ["COURS", "TD/TP", "EVALUATION", "EXAMEN", "RATTRAPAGE"];
+const A_DEFINIR = "PROFESSEUR A DEFINIR";                                 // prof provisoire : jamais en conflit
+const COULEURS = ["#2e5aac", "#c2410c", "#1c7a4d", "#7c3aa8", "#b7791f", "#0e7490", "#be2b57", "#4d5b2f"];
+let moi = null, R = null;                                                // R : référentiel (niveaux, modules attribués, salles...)
+const E = { niveau: "", groupe: "", filiere: "", vue: "periode", semestre: "", sem: auj(), cren: [], du: "", au: "" };   // vue : toute la période, ou une semaine
+const peut = () => ["PROGRAMMATION", "ADMIN"].includes(moi.role), deprog = () => peut() || moi.role === "ASSISTANT";
+
+// ================================================================ données
+async function lireTout(construire) {                                    // au-delà de 1 000 lignes
+  let tout = [];
+  for (let de = 0; ; de += 1000) { const { data, error } = await construire().range(de, de + 999); if (error) throw error; tout = tout.concat(data); if (data.length < 1000) return tout; }
+}
+async function referentiel() {
+  const t = (n, cols = "*") => lireTout(() => sb.from(n).select(cols).order("id"));
+  const [niveaux, semestres, groupes, profs, modules, aff, salles] = await Promise.all([t("niveaux"), t("semestres"), t("groupes"), t("profs", "id, civilite, nom, prenom"), t("modules"), t("affectations"), t("salles")]);
+  const par = l => Object.fromEntries(l.map(x => [x.id, x])), S = par(semestres), G = par(groupes), P = par(profs), Mo = par(modules);
+  niveaux.sort((a, b) => a.ordre - b.ordre); salles.sort((a, b) => (a.lieu + a.nom).localeCompare(b.lieu + b.nom, "fr", { numeric: true }));
+  const A = {};
+  for (const a of aff) {
+    const se = S[a.semestre_id], g = G[a.groupe_id], p = P[a.prof_id], m = Mo[a.module_id]; if (!se || !g || !p || !m) continue;
+    A[a.id] = { ...a, niveau: se.niveau_id, semestre: se, groupe: g.nom, module: m.intitule, prof: `${p.civilite} ${p.nom}`.trim(), civ: p.civilite, nomProf: p.nom, prenomProf: p.prenom, aDefinir: p.nom === A_DEFINIR,
+      du: [se.date_debut, a.date_debut].filter(Boolean).sort().at(-1) || "", au: [se.date_fin, a.date_fin].filter(Boolean).sort()[0] || "9999-12-31" };
+  }
+  R = { niveaux, salles, A, N: par(niveaux), S: par(salles) };
+}
+const hm = t => t.slice(0, 5), heures = c => { const [a, b] = [c.debut, c.fin].map(t => +t.slice(0, 2) + +t.slice(3, 5) / 60); return b - a; };
+const charger = (du, au) => lireTout(() => sb.from("creneaux").select("*").gte("jour", du).lte("jour", au).order("jour").order("id"));
+const typeSem = () => R.N[E.niveau]?.type_semaine;
+const debutSem = i => typeSem() === "SAM-DIM" ? plus(i, -((jour(i).getDay() + 1) % 7)) : lundi(i);
+async function semaine() { const n = tour, du = debutSem(E.sem), au = plus(du, 6), cren = await charger(du, au); if (n === tour) Object.assign(E, { du, au, cren }); }   // réponse dépassée : ignorée
+const nomSalle = x => x ? x.nom + (x.lieu ? ", " + x.lieu : "") : "";
+const nomAff = a => `${a.module}, ${a.prof}`;
+const nomClasse = a => a.groupe + (filieres(a.filieres).length ? " " + a.filieres : "");
+
+// ================================================================ conflits
+// dur : même prof ou même salle au même moment, refusé (la base refuse aussi). Seule exception, le cours commun :
+// plusieurs classes ou filières d'un MÊME niveau, même module, même prof, mêmes heures, même salle.
+// Sinon simple alerte : la même classe a deux cours en même temps.
+const commun = (x, y) => { const a = R.A[x.affectation_id], b = R.A[y.affectation_id]; return a.niveau === b.niveau && a.module_id === b.module_id && (a.prof_id === b.prof_id || a.aDefinir || b.aDefinir) && hm(x.debut) === hm(y.debut) && hm(x.fin) === hm(y.fin) && (!x.salle_id || !y.salle_id || x.salle_id === y.salle_id); };
+function conflits(x, liste) {
+  if (x.statut === "DEPROGRAMME") return [];
+  const a = R.A[x.affectation_id], r = [];
+  for (const y of liste) {
+    const b = R.A[y.affectation_id];
+    if (!b || y.id === x.id && x.id || y.jour !== x.jour || y.statut === "DEPROGRAMME" || hm(y.debut) >= hm(x.fin) || hm(x.debut) >= hm(y.fin)) continue;
+    const meme = a.prof_id === b.prof_id && !a.aDefinir, salle = x.salle_id && x.salle_id === y.salle_id;
+    if (a.id !== b.id && commun(x, y)) continue;
+    const q = [];
+    if (meme) q.push(a.prof);
+    if (salle) q.push(nomSalle(R.S[x.salle_id]));
+    if (a.niveau === b.niveau && croise(atomes(a.groupe), atomes(b.groupe)) && (!filieres(a.filieres).length || !filieres(b.filieres).length || croise(filieres(a.filieres), filieres(b.filieres)))) q.push("la classe " + nomClasse(a));
+    if (q.length) r.push({ y, dur: !!(meme || salle), jour: x.jour, quoi: `${q.join(" et ")} déjà en cours de ${hm(y.debut)} à ${hm(y.fin)} (${b.module}, ${R.N[b.niveau]?.code || ""} ${b.groupe})` });
+  }
+  return r;
+}
+// une ligne par conflit, avec le nombre de dates touchées
+function resume(k) {
+  const g = new Map(); for (const c of k) g.set(c.quoi, [...(g.get(c.quoi) || []), c.jour]);
+  const l = [...g].map(([q, js]) => { const u = [...new Set(js)].sort(); return `${majuscule(q)} : ${u.length > 1 ? `${u.length} dates, du ${dateC(u[0])} au ${dateC(u.at(-1))}` : dateC(u[0])}`.replace(/\.?$/, "."); });
+  return l.length > 6 ? [...l.slice(0, 6), `Et ${l.length - 6} autres.`] : l;
+}
+
+// ================================================================ écrans
+const duNiveau = () => Object.values(R.A).filter(a => a.niveau === E.niveau);
+const visibles = () => E.cren.filter(c => { const a = R.A[c.affectation_id]; return a && a.niveau === E.niveau && concerne(a, E); });
+const actives = j => duNiveau().filter(a => a.semestre.date_debut && a.au >= j && concerne(a, E)).sort((a, b) => (a.groupe + a.module).localeCompare(b.groupe + b.module));
+const opt = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(t)}</option>`;
+const choixNiveau = () => `<label>Niveau<select data-f="niveau">${R.niveaux.map(n => opt(n.id, `${n.code}, ${n.libelle}`, E.niveau)).join("")}</select></label>`;
+const couleur = a => COULEURS[[...a.module].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COULEURS.length];
+const duSemestre = () => [...new Map(duNiveau().map(a => [a.semestre.id, a.semestre])).values()].sort((a, b) => a.annee.localeCompare(b.annee) || a.ordre - b.ordre);
+const indice = i => (jour(i).getDay() + 6) % 7;                          // 0 = lundi
+const JOURS_L = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+// séances d'un même module, le même jour de la semaine, aux mêmes heures
+const memeSerie = (x, y) => x.affectation_id === y.affectation_id && indice(x.jour) === indice(y.jour) && hm(x.debut) === hm(y.debut) && hm(x.fin) === hm(y.fin);
+function series(l) { const r = []; for (const c of l) { const g = r.find(g => memeSerie(g[0], c)); g ? g.push(c) : r.push([c]); } return r; }
+const courte = i => fmt(i, { day: "numeric", month: "short" });
+const avisBrouillon = (n, ou, v) => n ? `<div class="avis sans-print"><div class="row"><span>${s(n, "séance")} en brouillon ${ou} : les étudiants ne les voient pas encore.</span>${peut() ? `<button class="btn petit" data-a="publier">Publier ${v}</button>` : ""}</div></div>` : "";
+const enTete = t => `<div class="tete" style="margin-top:20px"><h2>${esc([R.N[E.niveau]?.code, E.groupe, E.filiere].filter(Boolean).join(" "))}, ${t}</h2>${peut() && E.du ? '<button class="btn" data-a="ajouter">Ajouter un cours</button>' : ""}</div>`;
+function carte(c, l, detail) {                                           // l : la séance, ou toutes celles de la série
+  const a = R.A[c.affectation_id], k = l.flatMap(x => conflits(x, E.cren)), avec = [...new Set(E.cren.filter(y => y.affectation_id !== c.affectation_id && y.jour === c.jour && y.statut === c.statut && commun(c, y)).map(y => nomClasse(R.A[y.affectation_id])))];
+  return `<button class="evt ${l.every(x => x.statut === "DEPROGRAMME") ? "annule" : ""} ${l.every(x => x.publie) ? "" : "brouillon"} ${k.length ? "conflit" : ""}" data-a="ouvrir" data-id="${c.id}" ${k.length ? `title="${esc(resume(k).join("\n"))}"` : ""}>${hm(c.debut)} à ${hm(c.fin)}<br><span class="rond" style="--c:${couleur(a)}"></span><b>${esc(a.module)}</b><br>${esc(a.prof)}<br>${esc(nomClasse(a))}${avec.length ? `<br>Cours commun avec ${esc(avec.join(", "))}` : ""}<br>${esc(nomSalle(R.S[c.salle_id]) || "Salle à préciser")}${c.type !== "COURS" ? `<br><span class="puce">${esc(c.type)}</span>` : ""}${detail}${l.every(x => x.publie) ? "" : "<br>Brouillon"}${k.length ? `<br><span class="puce err">${k.some(x => x.dur) ? "Doublon" : "Classe déjà en cours"}</span>` : ""}</button>`;
+}
+const colonnes = l => `<div class="semaine" style="--n:${l.length}">${l.map(([t, auj, h]) => `<section class="jour ${auj ? "auj" : ""} ${h ? "" : "libre"}"><h3>${t}</h3>${h}</section>`).join("")}</div>`;
+function vuePeriode(se) {
+  if (!se) return '<p class="vide">Aucun module attribué à ce niveau. Les ajouter dans le <a href="./#parametrage">Paramétrage</a>.</p>';
+  if (!E.du) return `<p class="vide">${peut() ? "Choisir le début et la fin de la période, puis « Enregistrer la période », pour créer l'emploi du temps." : "La période de ce semestre n'est pas encore fixée."}</p>`;
+  const l = visibles().sort((a, b) => a.debut.localeCompare(b.debut) || a.jour.localeCompare(b.jour)), g = series(l), js = typeSem() === "SAM-DIM" ? [5, 6] : [0, 1, 2, 3, 4, 5]; for (const x of g) if (!js.includes(indice(x[0].jour))) js.push(indice(x[0].jour));
+  const br = E.cren.filter(c => !c.publie).length;
+  return enTete(`${E.au ? "du" : "à partir du"} ${fmt(E.du, { day: "numeric", month: "long" })}${E.au ? " au " + fmt(E.au, { day: "numeric", month: "long", year: "numeric" }) : ""}`) + avisBrouillon(br, "sur la période, pour ce niveau", "toute la période")
+    + (g.length ? "" : `<p class="vide">Aucun cours programmé sur cette période${E.groupe || E.filiere ? " pour cette classe" : ""}.</p>`)
+    + colonnes(js.sort().map(j => [JOURS_L[j], false, g.filter(x => indice(x[0].jour) === j).map(x => { const d = x.map(c => c.jour).sort(), off = x.filter(c => c.statut === "DEPROGRAMME").length;
+      return carte(x.find(c => c.jour >= auj()) || x.at(-1), x, `<br>${x.length > 1 ? `Du ${courte(d[0])} au ${courte(d.at(-1))}, ${x.length} séances` : `Le ${courte(d[0])}`}${off ? `<br><span class="puce err">${off} déprogrammée${off > 1 ? "s" : ""}</span>` : ""}`); }).join("")]));
+}
+function vueSemaine() {
+  const l = visibles().sort((a, b) => (a.jour + a.debut).localeCompare(b.jour + b.debut)), br = E.cren.filter(c => R.A[c.affectation_id]?.niveau === E.niveau && !c.publie).length;
+  let j = Array.from({ length: typeSem() === "SAM-DIM" ? 2 : 7 }, (_, i) => plus(E.du, i)); if (j.length === 7 && !l.some(c => c.jour === j[6])) j.pop();
+  return enTete(`du ${fmt(j[0], { day: "numeric", month: "long" })} au ${fmt(j.at(-1), { day: "numeric", month: "long", year: "numeric" })}`) + avisBrouillon(br, "cette semaine, pour ce niveau", "la semaine")
+    + (l.length ? "" : `<p class="vide">Aucun cours programmé cette semaine${E.groupe || E.filiere ? " pour cette classe" : ""}.</p>`)
+    + colonnes(j.map(d => [dateC(d), d === auj(), l.filter(c => c.jour === d).map(c => carte(c, [c], c.statut === "DEPROGRAMME" ? `<br><span class="puce err" style="white-space:normal;border-radius:8px">Déprogrammé${c.motif ? " : " + esc(c.motif) : ""}</span>` : "")).join("")]));
+}
+const V = {
+  async emploi() {
+    const sems = duSemestre(); if (!sems.some(x => x.id === E.semestre)) E.semestre = (sems.find(x => x.date_debut && (!x.date_fin || x.date_fin >= auj())) || sems.filter(x => x.date_debut).at(-1) || sems[0])?.id || "";
+    const per = E.vue === "periode", se = sems.find(x => x.id === E.semestre), n = tour;
+    if (per) {
+      const cren = se ? await creneauxDe(duNiveau().filter(a => a.semestre_id === se.id).map(a => a.id)) : []; if (n !== tour) return "";
+      Object.assign(E, { cren, du: se?.date_debut || "", au: se?.date_fin || cren.map(c => c.jour).sort().at(-1) || "" });
+    } else await semaine();
+    const L = duNiveau().filter(a => !per || a.semestre_id === E.semestre), gs = [...new Set(L.flatMap(a => atomes(a.groupe)))].sort(), fs = [...new Set(L.filter(a => !E.groupe || atomes(a.groupe).includes(E.groupe)).flatMap(a => filieres(a.filieres)))].sort();
+    const onglet = (v, x) => `<button class="btn ${E.vue === v ? "" : "sec"} petit" type="button" data-a="vue" data-v="${v}" aria-pressed="${E.vue === v}">${x}</button>`;
+    return `<form class="panel sans-print" onsubmit="return false"><div class="row" style="margin-bottom:12px">${onglet("periode", "Toute la période")}${onglet("semaine", "Une semaine")}</div>
+      <div class="actions-form">${choixNiveau()}
+        ${per ? `<label>Semestre<select data-f="semestre">${sems.map(x => opt(x.id, `${x.nom}, ${x.annee}`, E.semestre)).join("")}</select></label>` : ""}
+        <label>Groupe<select data-f="groupe">${opt("", "Tous", E.groupe)}${gs.map(g => opt(g, g, E.groupe)).join("")}</select></label>
+        <label>Filière<select data-f="filiere">${opt("", "Toutes", E.filiere)}${fs.map(f => opt(f, f, E.filiere)).join("")}</select></label>
+        ${per ? "" : `<label>Semaine du<input type="date" data-f="sem" value="${E.du}"></label>`}</div>
+      ${per && se ? `<div class="actions-form" style="margin-top:12px"><label>Début de la période<input type="date" id="p-du" value="${se.date_debut || ""}" ${peut() ? "" : "disabled"}></label><label>Fin de la période<input type="date" id="p-au" value="${se.date_fin || ""}" ${peut() ? "" : "disabled"}></label>${peut() ? '<button class="btn sec" type="button" data-a="periode">Enregistrer la période</button>' : ""}</div>` : ""}
+      <div class="row" style="margin-top:12px">${per ? "" : '<button class="btn sec petit" type="button" data-a="nav" data-v="-7">Précédente</button><button class="btn sec petit" type="button" data-a="nav" data-v="0">Aujourd\'hui</button><button class="btn sec petit" type="button" data-a="nav" data-v="7">Suivante</button>'}
+        <button class="btn sec petit pousse" type="button" data-a="exporter">Exporter (Word)</button><button class="btn sec petit" type="button" data-a="imprimer">Imprimer</button></div></form>${per ? vuePeriode(se) : vueSemaine()}`;
+  },
+  async volumes() {
+    const L = duNiveau().filter(a => a.semestre.date_debut).sort((a, b) => (a.groupe + a.module).localeCompare(b.groupe + b.module)), h = {};
+    (await creneauxDe(L.map(a => a.id))).forEach(c => { if (c.statut === "PREVU") h[c.affectation_id] = (h[c.affectation_id] || 0) + heures(c); });
+    const sans = duNiveau().filter(a => !a.semestre.date_debut).length;
+    return `<div class="tete"><h2>Volumes horaires</h2></div><div class="panel"><div class="actions-form">${choixNiveau()}</div>
+      ${sans ? `<p class="petit-txt">${sans} module(s) attendent la date de début de leur semestre. La saisir dans le <a href="./#parametrage">Paramétrage</a>, onglet Semestres.</p>` : ""}
+      ${L.length ? `<div class="defile"><table><tr><th>Module</th><th>Professeur</th><th>Classe</th><th>Programmé</th><th></th></tr>${L.map(a => { const x = h[a.id] || 0, v = +a.volume; return `<tr><td>${esc(a.module)}</td><td>${esc(a.prof)}</td><td>${esc(nomClasse(a))}<br><span class="petit-txt">${esc(a.semestre.nom)}</span></td><td style="white-space:nowrap">${nb(x)} H sur ${nb(v)} H</td><td><span class="puce ${x === v ? "ok" : x > v ? "err" : x ? "att" : ""}">${x === v ? "Complet" : x > v ? `${nb(x - v)} H de trop` : x ? `Reste ${nb(v - x)} H` : "Rien de programmé"}</span></td></tr>`; }).join("")}</table></div>` : '<p class="vide">Aucun module en cours pour ce niveau.</p>'}</div>`;
+  },
+  async salles() {
+    const q = E.libre || { j: auj(), d: "08:00", f: "11:00" }, occ = E.libre ? await charger(q.j, q.j) : [];
+    const pris = new Set(occ.filter(c => c.statut === "PREVU" && hm(c.debut) < q.f && q.d < hm(c.fin)).map(c => c.salle_id)), libres = R.salles.filter(x => x.actif && !pris.has(x.id));
+    return `<div class="tete"><h2>Salles</h2>${peut() ? '<button class="btn" data-a="salle">Ajouter une salle</button>' : ""}</div>
+      <form class="panel" id="f-libre"><h3>Trouver une salle libre</h3><div class="actions-form" style="margin-top:10px"><label>Jour<input type="date" name="j" value="${q.j}" required></label><label>De<input type="time" name="d" value="${q.d}" required></label><label>À<input type="time" name="f" value="${q.f}" required></label><button class="btn">Chercher</button></div>
+        ${E.libre ? `<p role="status">${q.f <= q.d ? "L'heure de fin doit être après l'heure de début." : libres.length ? `<b>${s(libres.length, "salle")} libre${libres.length > 1 ? "s" : ""}</b> : ${libres.map(x => esc(nomSalle(x)) + (x.capacite ? ` (${x.capacite} places)` : "")).join(" ; ")}.` : "Aucune salle libre sur ce créneau."}</p>` : ""}
+        ${moi.role === "ASSISTANT" ? '<p class="petit-txt">Votre compte ne voit que les cours de vos niveaux : une salle peut être prise par un autre niveau.</p>' : ""}</form>
+      <div class="panel defile" style="margin-top:16px"><table><tr><th>Salle</th><th>Lieu</th><th>Places</th><th>Équipement</th><th></th></tr>${R.salles.map(x => `<tr><td><b>${esc(x.nom)}</b>${x.actif ? "" : ' <span class="puce err">Fermée</span>'}</td><td>${esc(x.lieu)}</td><td>${x.capacite || "À compléter"}</td><td>${esc(x.equipement)}</td><td>${peut() ? `<button class="btn sec petit" data-a="salle" data-id="${x.id}" aria-label="Modifier ${esc(nomSalle(x))}">Modifier</button>` : ""}</td></tr>`).join("")}</table></div>`;
+  },
+  async liens() {
+    const c = new Map(); for (const a of duNiveau().filter(a => a.semestre.date_debut)) for (const g of atomes(a.groupe)) { const f = filieres(a.filieres); for (const x of f.length ? f : [""]) c.set(g + "|" + x, [g, x]); }
+    const l = [...c.values()].sort((a, b) => a.join().localeCompare(b.join(), "fr", { numeric: true }));
+    return `<div class="tete"><h2>Liens des classes</h2></div><div class="panel"><div class="actions-form">${choixNiveau()}</div>
+      <p>Chaque lien ouvre l'espace étudiant directement sur la bonne classe. À partager dans le groupe WhatsApp de la classe. L'étudiant peut aussi ouvrir l'espace étudiant et choisir sa classe lui-même.</p>
+      <p class="petit-txt">Seuls les cours publiés s'affichent. Ces pages sont publiques : elles montrent les modules, les salles et le nom des professeurs, jamais leur téléphone.</p>
+      ${l.length ? `<ul class="liste">${l.map(([g, f]) => `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:160px"><b>${esc(R.N[E.niveau].code)} ${esc(g)}</b> ${esc(f || "(toute la classe)")}</div><button class="btn sec petit" data-a="lien" data-v="copier" data-g="${esc(g)}" data-fil="${esc(f)}">Copier</button><button class="btn sec petit" data-a="lien" data-v="wa" data-g="${esc(g)}" data-fil="${esc(f)}">WhatsApp</button></li>`).join("")}</ul>` : '<p class="vide">Aucune classe en cours pour ce niveau.</p>'}</div>`;
+  },
+};
+const MENU = { emploi: "Emploi du temps", volumes: "Volumes horaires", salles: "Salles", liens: "Liens des classes" };
+const page = () => Object.hasOwn(MENU, location.hash.slice(1)) ? location.hash.slice(1) : "emploi";
+let tour = 0;
+async function dessiner(entree) {
+  const n = ++tour, p = page(), v = $("#vue");
+  $("#menu").innerHTML = Object.entries(MENU).map(([k, t]) => `<a href="#${k}" ${k === p ? 'aria-current="page"' : ""}>${t}</a>`).join("");
+  const f = document.activeElement?.dataset, memo = f?.f || f?.a ? { ...f } : null;
+  let h; try { h = await V[p](); } catch (e) { h = `<div class="avis err">Chargement impossible : ${esc(e.message)}. Vérifier la connexion internet puis recharger la page.</div>`; }
+  if (n !== tour) return;                                                // un affichage plus récent est en route
+  v.innerHTML = h; v.classList.remove("entre"); if (entree) { void v.offsetWidth; v.classList.add("entre"); scrollTo(0, 0); }
+  else if (memo) [...v.querySelectorAll("[data-a],[data-f]")].find(e => ["a", "f", "id", "v"].every(k => e.dataset[k] === memo[k]))?.focus({ preventScroll: true });
+}
+let minuterie;
+function annoncer(t, err) { const a = $("#annonce"); a.firstElementChild.textContent = t; a.classList.toggle("err", !!err); a.classList.add("on"); clearTimeout(minuterie); minuterie = setTimeout(() => a.classList.remove("on"), err ? 9000 : 4000); }
+const texteErreur = e => e.code === "23505" ? "Ce module a déjà un cours à ce jour et à cette heure." : e.message;
+
+// ================================================================ fenêtre : cours ou salle
+let F = null;
+const champ = (nom, l, html, large) => `<label class="${large ? "large" : ""}" data-c="${nom}">${l}${html}</label>`;
+const saisie = () => Object.fromEntries(new FormData($("#dlg-form")));
+const erreur = h => { $("#dlg-err").innerHTML = h ? `<p>${h}</p>` : ""; };
+function ouvrirDlg(titre) { $("#dlg-titre").textContent = titre; erreur(""); $("#dlg-oui").textContent = "Enregistrer"; $("#dlg").showModal(); }
+const plusTard = (h, n) => { const m = Math.min(+h.slice(0, 2) * 60 + +h.slice(3, 5) + n * 60, 1439); return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(Math.round(m % 60)).padStart(2, "0"); };
+// x : séance ouverte. Dans la vue période, F.serie contient toutes les séances du cours ; dans la vue semaine, une seule est modifiée.
+function fenetreCours(x) {
+  const ro = !peut(), per = E.vue === "periode", aff = x ? [R.A[x.affectation_id]] : actives(E.du).filter(a => !per || a.semestre_id === E.semestre);
+  if (!aff.length) return annoncer("Aucun module en cours pour cette classe. Vérifier le Paramétrage (semestres et modules attribués).", true);
+  const serie = x && per ? E.cren.filter(c => memeSerie(c, x)).sort((a, b) => a.jour.localeCompare(b.jour)) : null;
+  F = { sorte: "cours", x, serie, force: "", au: false };
+  const g = {}; aff.forEach(a => (g[a.groupe] ||= []).push(a));
+  const dis = ro ? "disabled" : "", dans = !x || serie, debute = serie && serie[0].jour < auj() && serie.at(-1).jour >= auj();
+  $("#champs").innerHTML = champ("affectation_id", "Module, professeur et classe", `<select name="affectation_id" required ${x || ro ? "disabled" : ""}>${Object.entries(g).map(([k, l]) => `<optgroup label="${esc(k)}">${l.map(a => opt(a.id, `${a.module}, ${a.prof}${filieres(a.filieres).length ? " (" + a.filieres + ")" : ""}`, x?.affectation_id)).join("")}</optgroup>`).join("")}</select><span id="reste"></span>`, 1)
+    + `<fieldset id="reunis" class="large" ${dis}></fieldset>`
+    + (dans ? champ("jds", "Jour de la semaine", `<select name="jds" ${dis}>${x ? "" : opt("5,6", "Samedi et dimanche", typeSem() === "SAM-DIM" ? "5,6" : "")}${JOURS_L.map((j, i) => opt(String(i), j, x ? String(indice(x.jour)) : typeSem() === "SAM-DIM" ? "" : "0")).join("")}</select>`) : champ("jour", "Jour", `<input type="date" name="jour" required value="${x.jour}" ${dis}>`))
+    + champ("type", "Type", `<select name="type" ${dis}>${TYPES.map(t => opt(t, t, x?.type || "COURS")).join("")}</select>`)
+    + champ("debut", "Heure de début", `<input type="time" name="debut" required value="${hm(x?.debut || "08:00")}" ${dis}>`) + champ("fin", "Heure de fin", `<input type="time" name="fin" required value="${hm(x?.fin || plusTard("08:00", +aff[0].heures_seance))}" ${dis}>`)
+    + (dans ? champ("du", "Du", `<input type="date" name="du" required value="${serie?.[0].jour || E.du}" ${dis}>`) + champ("au", "Au", `<input type="date" name="au" required value="${serie?.at(-1).jour || E.au}" ${dis}>`) : "")
+    + champ("salle_id", "Salle", `<select name="salle_id" ${dis}>${opt("", "À préciser", x?.salle_id || "")}${R.salles.filter(q => q.actif || q.id === x?.salle_id).map(q => opt(q.id, nomSalle(q) + (q.capacite ? ` (${q.capacite} places)` : ""), x?.salle_id)).join("")}</select>`, 1)
+    + (dans ? '<p id="compte" class="petit-txt large" role="status"></p>' : "")
+    + (debute && !ro ? '<label class="chk large"><input type="checkbox" name="passe" checked>Ne pas toucher aux séances déjà passées</label>' : "")
+    + (serie ? '<p class="petit-txt large">Pour déplacer ou déprogrammer une seule date, ouvrir la vue « Une semaine ».</p>' : "")
+    + (x && !per && !ro ? `<label class="chk large"><input type="checkbox" name="suite">Appliquer aussi aux semaines suivantes (même module, même jour, même heure)</label>` : "")
+    + (x && !per && deprog() ? champ("motif", "Motif, si déprogrammé (visible par les étudiants)", `<input name="motif" maxlength="300" value="${esc(x.motif)}" placeholder="Ex. : professeur absent">`, 1) : "");
+  $("#dlg-oui").hidden = ro; $("#dlg-suppr").hidden = !x || ro;
+  const d = $("#dlg-deprog"); d.hidden = !x || per || !deprog(); d.textContent = x?.statut === "DEPROGRAMME" ? "Rétablir le cours" : "Déprogrammer";
+  ouvrirDlg(!x ? "Ajouter un cours" : ro ? "Cours programmé" : serie ? "Modifier le cours sur la période" : "Modifier la séance"); reunis(); compter(); reste();
+}
+// classes ou filières du même niveau qui suivent le même cours (même module, même prof)
+function reunis() {
+  const x = F.x, a = R.A[x?.affectation_id || saisie().affectation_id], e = $("#reunis");
+  const l = x ? E.cren.filter(y => y.affectation_id !== a.id && y.jour === x.jour && y.statut === x.statut && commun(x, y)).map(y => R.A[y.affectation_id])
+    : duNiveau().filter(b => b.id !== a.id && b.module_id === a.module_id && b.prof_id === a.prof_id && b.semestre.date_debut && b.semestre_id === a.semestre_id);
+  e.hidden = !l.length; e.innerHTML = `<legend>${x ? "Cours commun : la modification s'applique aussi à" : "Réunir avec d'autres classes du même niveau (même salle, même heure)"}</legend>${l.map(b => `<label class="chk"><input type="checkbox" name="avec" value="${b.id}" ${x ? "checked" : ""}>${esc(nomClasse(b))}</label>`).join("")}`;
+}
+const avec = () => new FormData($("#dlg-form")).getAll("avec");
+const dates = v => { const r = []; if (!estDate(v.du) || !estDate(v.au)) return r; for (const k of String(v.jds).split(",")) for (let j = plus(v.du, (+k - indice(v.du) + 7) % 7), n = 0; j <= v.au && n < 60; j = plus(j, 7), n++) r.push(j); return r.sort(); };
+function compter() { const e = $("#compte"); if (!e) return; const v = saisie(), l = F.x && !v.jds ? F.serie.map(c => c.jour) : dates(v), h = v.fin > v.debut ? heures(v) : 0; e.textContent = l.length ? `${s(l.length, "séance")}${h ? `, ${nb(l.length * h)} H` : ""}, du ${courte(l[0])} au ${courte(l.at(-1))}` : "Aucune séance entre ces deux dates pour ce jour."; }
+// heures déjà programmées du module choisi, et nombre de semaines pour finir le volume
+async function reste() {
+  const id = F.x?.affectation_id || saisie().affectation_id, a = R.A[id]; if (!a) return;
+  let l; try { l = await lireTout(() => sb.from("creneaux").select("id, debut, fin, statut").eq("affectation_id", id).order("id")); } catch (_) { return; }
+  const e = $("#reste"), v = saisie(); if (!e || F?.sorte !== "cours" || (F.x?.affectation_id || v.affectation_id) !== id) return;
+  const h = l.filter(c => c.statut === "PREVU").reduce((n, c) => n + heures(c), 0), q = +a.volume - h, d = v.fin > v.debut ? heures(v) : +a.heures_seance;
+  const n = Math.ceil(q / d);
+  e.textContent = `${nb(h)} H programmées sur ${nb(+a.volume)} H.` + (!F.x && q > 0 ? ` ${s(n, "séance")} de ${nb(d)} H pour terminer.` : "");
+  if (!F.x && !F.au && E.vue === "periode") {                            // fin proposée : volume atteint, sans dépasser la période
+    const fin = q > 0 ? dates({ ...v, au: "9999-12-31" })[n - 1] : "", bout = [fin, E.au, a.au === "9999-12-31" ? "" : a.au].filter(Boolean).sort()[0];
+    if (bout) { $('#champs [name="au"]').value = bout; compter(); }
+  }
+}
+$("#dlg-form").onchange = e => {
+  if (F?.sorte === "export" && e.target.name === "sem") return void choisirSemestre();
+  if (F?.sorte === "export" && e.target.name === "image") $('#champs [name="cachet"]').checked = true;
+  if (F?.sorte !== "cours") return;
+  F.force = ""; erreur(""); $("#dlg-oui").textContent = "Enregistrer";
+  const v = saisie(), a = R.A[F.x?.affectation_id || v.affectation_id];
+  if (["affectation_id", "debut"].includes(e.target.name) && v.debut && !F.x) $('#champs [name="fin"]').value = plusTard(v.debut, +a.heures_seance);
+  if (e.target.name === "au") F.au = true;
+  if (e.target.name === "affectation_id") { F.au = false; const p = [E.du, a.du].sort().at(-1); if (E.vue === "periode") $('#champs [name="du"]').value = p; reunis(); }
+  compter(); if (!F.x) reste();
+};
+$("#dlg-non").onclick = () => $("#dlg").close();
+const occupe = async f => { const b = [...$("#dlg").querySelectorAll("button")]; b.forEach(x => x.disabled = true); try { await f(); } catch (e) { erreur(esc(texteErreur(e))); } finally { b.forEach(x => x.disabled = false); } };
+const verif = ({ error, data }) => { if (error) throw error; return data; };
+// le cours et ceux des semaines suivantes, même module, même jour de semaine, même heure
+async function suite(x) { return (await lireTout(() => sb.from("creneaux").select("*").eq("affectation_id", x.affectation_id).gte("jour", x.jour).order("jour").order("id"))).filter(c => c.debut === x.debut && ecart(x.jour, c.jour) % 7 === 0); }
+$("#dlg-form").onsubmit = e => { e.preventDefault(); occupe({ salle: enregistrerSalle, cours: enregistrerCours, export: exporter }[F.sorte]); };
+async function enregistrerCours() {
+  const v = saisie(), x = F.x; if (!peut()) return;
+  if (v.fin <= v.debut) return erreur("L'heure de fin doit être après l'heure de début.");
+  const base = { debut: v.debut, fin: v.fin, type: v.type, salle_id: v.salle_id || null }, ids = [x?.affectation_id || v.affectation_id, ...avec()];
+  let maj = [], ajout = [], suppr = [];                                  // séances à modifier (avec leur nouveau jour), à créer, à enlever
+  if (!x) { ajout = ids.flatMap(id => dates(v).map(j => ({ ...base, affectation_id: id, jour: j, statut: "PREVU" }))); if (!ajout.length) return erreur("Aucune séance entre ces deux dates pour ce jour."); }
+  else if (F.serie) {
+    const T = dates(v), min = v.passe ? auj() : "", ecartJour = +v.jds - indice(x.jour); if (!T.length) return erreur("Aucune séance entre ces deux dates pour ce jour.");
+    for (const id of ids) {
+      const l = E.cren.filter(c => memeSerie(c, { ...x, affectation_id: id })).sort((a, b) => a.jour.localeCompare(b.jour)); if (!l.length) continue;
+      const de = plus(l[0].jour, ecartJour), a = plus(l.at(-1).jour, ecartJour);
+      for (const c of l.filter(c => c.jour >= min)) { const j = plus(c.jour, ecartJour); T.includes(j) ? maj.push({ ...c, ...base, jour: j, avant: c.jour }) : suppr.push(c); }
+      ajout.push(...T.filter(j => j >= min && (j < de || j > a)).map(j => ({ ...base, affectation_id: id, jour: j, statut: "PREVU" })));   // période allongée ; une date enlevée à la main ne revient pas
+    }
+  } else { const d = ecart(x.jour, v.jour); maj = (await concernees(v.suite)).map(c => ({ ...c, ...base, jour: plus(c.jour, d), avant: c.jour })); }
+  const lignes = [...maj, ...ajout], pris = new Set([...maj, ...suppr].map(c => c.id)), js = lignes.map(c => c.jour).sort();
+  const autres = js.length ? (await charger(js[0], js.at(-1))).filter(c => !pris.has(c.id)) : [], k = lignes.flatMap(c => conflits(c, autres));
+  const durs = k.filter(c => c.dur);
+  if (durs.length) return erreur(`<b>Enregistrement refusé : ce professeur ou cette salle est déjà pris.</b><br>${resume(durs).map(esc).join("<br>")}<br>Changer l'heure, le jour ou la salle.`);
+  const pb = [...lignes.flatMap(c => { const a = R.A[c.affectation_id]; return c.jour < a.du || c.jour > a.au ? [{ quoi: "hors des dates du module ou de la période", jour: c.jour }] : []; }), ...k], cle = JSON.stringify([v, avec(), pb]);
+  if (pb.length && F.force !== cle) { F.force = cle; $("#dlg-oui").textContent = "Enregistrer quand même"; return erreur(`À vérifier :<br>${resume(pb).map(esc).join("<br>")}`); }
+  if (suppr.length && !confirm(`${s(suppr.length, "séance")} hors des nouvelles dates ${suppr.length > 1 ? "seront supprimées" : "sera supprimée"}.${suppr.some(c => c.publie) ? " Des étudiants les voient déjà." : ""} Continuer ?`)) return;
+  if (suppr.length) verif(await sb.from("creneaux").delete().in("id", suppr.map(c => c.id)));
+  // les classes d'un cours commun changent dans la même requête : la base refuserait qu'une seule bouge
+  const fixes = maj.filter(c => c.jour === c.avant), bouge = {}; for (const c of maj) if (c.jour !== c.avant) (bouge[c.jour] ||= []).push(c);
+  for (let i = 0; i < fixes.length; i += 80) { const j = fixes.sort((a, b) => a.jour.localeCompare(b.jour)); verif(await sb.from("creneaux").update(base).in("id", j.slice(i, i + 80).map(c => c.id))); }
+  const jours = Object.keys(bouge).sort(); if (jours.length && bouge[jours[0]][0].avant < jours[0]) jours.reverse();
+  for (const j of jours) verif(await sb.from("creneaux").update({ ...base, jour: j }).in("id", bouge[j].map(c => c.id)));
+  if (ajout.length) verif(await sb.from("creneaux").insert(ajout));
+  $("#dlg").close(); if (v.jour) E.sem = v.jour; annoncer(x ? `${s(lignes.length, "séance")} à jour.` : `${s(ajout.length, "séance")} en brouillon. Publier pour les montrer aux étudiants.`); dessiner();
+}
+// vue semaine : la séance ouverte, celles des classes réunies cochées, et les semaines suivantes si demandé
+async function concernees(suivantes) { const x = F.x, l = [x, ...E.cren.filter(y => avec().includes(y.affectation_id) && y.jour === x.jour && y.statut === x.statut && commun(x, y))]; return suivantes ? (await Promise.all(l.map(suite))).flat() : l; }
+$("#dlg-deprog").onclick = () => occupe(async () => {
+  const x = F.x, off = x.statut === "DEPROGRAMME";
+  const r = verif(await sb.from("creneaux").update(off ? { statut: "PREVU" } : { statut: "DEPROGRAMME", motif: saisie().motif.trim(), par_suivi: false }).in("id", (await concernees()).map(c => c.id)).select("id"));
+  if (!r.length) throw new Error("Modification refusée pour ce compte.");
+  $("#dlg").close(); annoncer(off ? "Cours rétabli." : x.publie ? "Cours déprogrammé. Les étudiants le voient dès maintenant." : "Cours déprogrammé."); dessiner();
+});
+$("#dlg-suppr").onclick = () => occupe(async () => {
+  if (F.sorte === "salle") {
+    if (!confirm(`Supprimer ${nomSalle(F.x)} ? Les cours prévus dans cette salle resteront, sans salle.`)) return;
+    verif(await sb.from("salles").delete().eq("id", F.x.id)); await referentiel(); $("#dlg").close(); annoncer("Salle supprimée."); return dessiner();
+  }
+  const l = F.serie ? E.cren.filter(c => [F.x.affectation_id, ...avec()].some(id => memeSerie(c, { ...F.x, affectation_id: id }))) : await concernees(saisie().suite);
+  if (!confirm(`Supprimer ${s(l.length, "séance")} de l'emploi du temps ? ${l.some(c => c.publie) ? "Le cours est publié : pour prévenir les étudiants, utiliser plutôt « Déprogrammer ». " : ""}La suppression est définitive.`)) return;
+  for (let i = 0; i < l.length; i += 80) verif(await sb.from("creneaux").delete().in("id", l.slice(i, i + 80).map(c => c.id))); $("#dlg").close(); annoncer(`${s(l.length, "séance")} supprimée${l.length > 1 ? "s" : ""}.`); dessiner();
+});
+function fenetreSalle(x) {
+  F = { sorte: "salle", x };
+  $("#champs").innerHTML = champ("nom", "Nom", `<input name="nom" required value="${esc(x?.nom)}">`) + champ("lieu", "Site ou campus", `<input name="lieu" list="dl-lieux" value="${esc(x?.lieu)}"><datalist id="dl-lieux">${[...new Set(R.salles.map(q => q.lieu))].map(l => `<option value="${esc(l)}">`).join("")}</datalist>`)
+    + champ("capacite", "Places", `<input name="capacite" type="number" min="1" value="${esc(x?.capacite)}">`) + champ("equipement", "Équipement", `<input name="equipement" value="${esc(x?.equipement)}" placeholder="Projecteur, ordinateurs...">`)
+    + `<label class="chk large"><input type="checkbox" name="actif" ${x?.actif === false ? "" : "checked"}>Salle utilisable</label>`;
+  $("#dlg-oui").hidden = false; $("#dlg-deprog").hidden = true; $("#dlg-suppr").hidden = !x; ouvrirDlg(x ? "Modifier la salle" : "Ajouter une salle");
+}
+async function enregistrerSalle() {
+  const v = saisie(), o = { nom: v.nom.trim().toUpperCase(), lieu: v.lieu.trim().toUpperCase(), capacite: +v.capacite || null, equipement: v.equipement.trim(), actif: !!v.actif };
+  const r = F.x ? await sb.from("salles").update(o).eq("id", F.x.id) : await sb.from("salles").insert(o);
+  if (r.error?.code === "23505") return erreur("Cette salle existe déjà sur ce site."); verif(r);
+  await referentiel(); $("#dlg").close(); annoncer("Salle enregistrée."); dessiner();
+}
+
+// ================================================================ export Word au format ENSUP (export-emploi.js)
+const CLE_CACHET = "ensup-cachet";                                       // image du cachet : gardée sur cet ordinateur, jamais publiée
+const DOCX = { src: "https://cdn.jsdelivr.net/npm/docx@9.5.1/dist/index.iife.js", integrity: "sha384-HWC8sFPgg/WYrr43jIR6e0YIKgPkS3VLdteGgh9MFlUet3xdAVEM8YS69xP4Puse", crossOrigin: "anonymous" };
+const chargerDocx = () => window.docx ? Promise.resolve() : new Promise((ok, ko) => { const x = Object.assign(document.createElement("script"), DOCX); x.onload = ok; x.onerror = () => { x.remove(); ko(new Error("Module Word indisponible : vérifier la connexion internet.")); }; document.head.append(x); });
+async function creneauxDe(ids) {
+  const lots = []; for (let i = 0; i < ids.length; i += 80) lots.push(ids.slice(i, i + 80));
+  return (await Promise.all(lots.map(l => lireTout(() => sb.from("creneaux").select("*").in("affectation_id", l).order("id"))))).flat();
+}
+async function fenetreExport() {
+  const sems = [...new Map(duNiveau().map(a => [a.semestre.id, a.semestre])).values()].filter(x => x.date_debut).sort((a, b) => a.annee.localeCompare(b.annee) || a.ordre - b.ordre);
+  if (!sems.length) return annoncer("Aucun semestre en cours pour ce niveau.", true);
+  const cachet = localStorage.getItem(CLE_CACHET);
+  F = { sorte: "export", sems };
+  const enCours = sems.find(x => E.vue === "periode" && x.id === E.semestre) || sems.filter(x => x.date_debut <= E.au).at(-1) || sems[0];
+  $("#champs").innerHTML = champ("sem", "Semestre", `<select name="sem">${sems.map(x => opt(x.id, `${x.nom}, ${x.annee}`, enCours.id)).join("")}</select>`, 1)
+    + champ("du", "Du", `<input type="date" name="du" required>`) + champ("au", "Au", `<input type="date" name="au" required>`)
+    + champ("groupe", "Classes", `<select name="groupe"></select>`, 1)
+    + `<label class="chk large"><input type="checkbox" name="cachet" ${cachet ? "checked" : ""}>Mettre le cachet du service programmation</label>`
+    + champ("image", cachet ? "Changer l'image du cachet" : "Image du cachet (gardée sur cet ordinateur)", `<input type="file" name="image" accept="image/png,image/jpeg">`, 1);
+  $("#dlg-oui").hidden = false; $("#dlg-deprog").hidden = $("#dlg-suppr").hidden = true;
+  ouvrirDlg("Exporter l'emploi du temps en Word"); $("#dlg-oui").textContent = "Télécharger"; await choisirSemestre();
+}
+async function choisirSemestre() {
+  const f = F, id = saisie().sem, aff = duNiveau().filter(a => a.semestre_id === id);
+  let cren; try { cren = await creneauxDe(aff.map(a => a.id)); } catch (e) { return erreur(esc(e.message)); }
+  if (F !== f || saisie().sem !== id) return;                            // autre choix fait pendant l'attente
+  Object.assign(F, { aff, cren, semestre: f.sems.find(x => x.id === id) });
+  const j = cren.filter(c => c.statut === "PREVU").map(c => c.jour).sort(), g = [...new Set(aff.flatMap(a => atomes(a.groupe)))].sort();
+  $('#champs [name="du"]').value = j[0] || F.semestre.date_debut; $('#champs [name="au"]').value = j.at(-1) || F.semestre.date_fin || F.semestre.date_debut;
+  $('#champs [name="groupe"]').innerHTML = opt("", "Toutes les classes du semestre", E.groupe) + g.map(x => opt(x, x, E.groupe)).join("");
+  erreur(j.length ? "" : "Aucun cours programmé pour ce semestre.");
+}
+const lireImage = f => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ko(new Error("Image illisible.")); r.readAsDataURL(f); });
+const octets = u => Uint8Array.from(atob(u.split(",")[1]), c => c.charCodeAt(0));
+async function exporter() {
+  const v = saisie(), n = R.N[E.niveau];
+  if (!F.cren || F.semestre.id !== v.sem) return erreur("Chargement du semestre en cours, réessayer dans un instant.");
+  if (v.au < v.du) return erreur("La date de fin doit être après la date de début.");
+  if (v.image?.size) {
+    if (!/^image\/(png|jpeg)$/.test(v.image.type) || v.image.size > 1e6) return erreur("Choisir une image PNG ou JPEG de moins de 1 Mo.");
+    localStorage.setItem(CLE_CACHET, await lireImage(v.image));
+  }
+  const u = v.cachet || v.image?.size ? localStorage.getItem(CLE_CACHET) : null;
+  if (v.cachet && !u) return erreur("Choisir l'image du cachet, ou décocher la case.");
+  const d = pagesExport(F.aff, F.cren, { code: n.code, nomSemestre: F.semestre.nom, annee: F.semestre.annee, weekend: n.type_semaine === "SAM-DIM", du: v.du, au: v.au, groupe: v.groupe, salles: R.S });
+  if (!d.pages.length) return erreur("Aucun cours à exporter pour cette période et cette classe.");
+  await chargerDocx();
+  const r = await fetch("logo-ensup.png"); if (!r.ok) throw new Error("Logo indisponible.");
+  const blob = await docx.Packer.toBlob(documentExport(d, { logo: new Uint8Array(await r.arrayBuffer()), cachet: u && { data: octets(u), type: u.startsWith("data:image/png") ? "png" : "jpg" } }, auj()));
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: nomFichier(d) }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
+  $("#dlg").close(); annoncer(`${a.download} : ${s(d.pages.length, "page")}.${d.ecartes ? ` ${d.ecartes} cours isolé(s) non repris dans la semaine type.` : ""}`);
+}
+
+// ================================================================ actions
+const A = {
+  nav: d => { E.sem = +d.v ? plus(E.du, +d.v) : auj(); dessiner(); },
+  exporter: () => fenetreExport(), imprimer: () => print(), ajouter: () => fenetreCours(), ouvrir: d => fenetreCours(E.cren.find(c => c.id === d.id)), salle: d => fenetreSalle(R.S[d.id]),
+  vue: d => { if (E.vue === d.v) return; E.vue = d.v; if (d.v === "semaine" && E.du && (E.sem < E.du || E.au && E.sem > E.au)) E.sem = E.du; dessiner(); },
+  async periode() {
+    const du = $("#p-du").value, au = $("#p-au").value; if (!du || !au) return annoncer("Choisir le début et la fin de la période.", true);
+    if (au < du) return annoncer("La fin doit être après le début.", true);
+    const hors = E.cren.filter(c => c.jour < du || c.jour > au).length;
+    if (hors && !confirm(`${s(hors, "séance")} déjà programmée${hors > 1 ? "s" : ""} hors de cette période. Les garder et enregistrer la période ?`)) return;
+    if (!verif(await sb.from("semestres").update({ date_debut: du, date_fin: au }).eq("id", E.semestre).select("id")).length) throw new Error("Modification refusée pour ce compte.");
+    await referentiel(); annoncer("Période enregistrée."); dessiner();
+  },
+  async publier() {
+    const l = E.cren.filter(c => !c.publie && R.A[c.affectation_id]?.niveau === E.niveau); if (!l.length) return;
+    const js = l.map(c => c.jour).sort(), tout = await charger(js[0], js.at(-1)), k = l.flatMap(c => conflits(c, tout)), dur = k.find(c => c.dur);
+    if (dur) return annoncer(`Publication refusée, doublon à corriger. ${resume([dur])[0]}`, true);
+    if (!confirm(`Publier ${s(l.length, "séance")} de ${R.N[E.niveau].code} ? Les étudiants les verront aussitôt.${k.length ? " Attention : une classe a deux cours en même temps." : ""}`)) return;
+    for (let i = 0; i < l.length; i += 80) verif(await sb.from("creneaux").update({ publie: true }).in("id", l.slice(i, i + 80).map(c => c.id)));
+    annoncer(`${s(l.length, "séance")} publiée${l.length > 1 ? "s" : ""}.`); dessiner();
+  },
+  async lien(d) {
+    const u = new URL("etudiant.html", location.href); u.search = ""; u.hash = "classe=" + new URLSearchParams({ n: E.niveau, g: d.g, f: d.fil }).toString().replace(/\+/g, "%20");
+    if (d.v === "wa") return void window.open("https://wa.me/?text=" + encodeURIComponent(`Emploi du temps ${R.N[E.niveau].code} ${d.g} ${d.fil} (ENSUP Afrique), mis à jour en continu :\n${u}`), "_blank", "noopener");
+    try { await navigator.clipboard.writeText(u.href); annoncer("Lien copié."); } catch (_) { prompt("Copier ce lien :", u.href); }
+  },
+};
+document.addEventListener("click", async e => { const b = e.target.closest("[data-a]"); if (!b) return; b.disabled = true; try { await A[b.dataset.a](b.dataset); } catch (x) { annoncer(texteErreur(x), true); } finally { b.disabled = false; } });
+document.addEventListener("change", e => {
+  const f = e.target.dataset.f; if (!f) return;
+  if (f === "sem" && !estDate(e.target.value)) return;
+  E[f] = e.target.value; if (f === "niveau") E.groupe = E.filiere = E.semestre = ""; if (f === "groupe") E.filiere = "";
+  dessiner();
+});
+document.addEventListener("submit", e => { if (e.target.id === "f-libre") { e.preventDefault(); E.libre = Object.fromEntries(new FormData(e.target)); dessiner(); } });
+addEventListener("hashchange", () => dessiner(true));
+$("#sortir").onclick = async () => { await sb.auth.signOut(); location.href = "./"; };
+
+(async () => {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return location.replace("./?espace=programmation");
+  const { data, error } = await sb.from("profils").select("*").eq("id", session.user.id).single();
+  if (error) return $("#vue").innerHTML = `<div class="avis err">Connexion impossible. Vérifier internet puis recharger la page.</div>`;
+  moi = data; if (moi.role === "EN_ATTENTE") return location.replace("./");
+  $("#qui").textContent = moi.nom || moi.email;
+  if (moi.role === "PROGRAMMATION") { $("#retour").textContent = "Paramétrage"; $("#retour").href = "./#parametrage"; }
+  try { await referentiel(); } catch (e) { return $("#vue").innerHTML = `<div class="avis err">Chargement impossible : ${esc(e.message)}</div>`; }
+  if (!R.niveaux.length) return $("#vue").innerHTML = '<p class="vide">Aucun niveau attribué à votre compte : demander à la direction.</p>';
+  E.niveau = R.niveaux[0].id; dessiner(true);
+})();
+</script>
+</body>
+</html>

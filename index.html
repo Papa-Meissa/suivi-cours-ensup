@@ -117,6 +117,12 @@
   .etapes li::before { counter-increment:e; content:counter(e); display:grid; place-items:center; width:34px; height:34px; border-radius:50%; font-weight:700; color:#fff; box-shadow:inset 0 0 0 1px #ffffff47; }
   .etapes b { color:#fff; font-weight:600; }
   #e-auth .centre { align-self:center; width:min(420px, calc(100% - 48px)); margin:48px auto; padding:28px 32px 22px; box-shadow:0 24px 48px -24px #0b103573, var(--ombre); }
+  .espaces { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin-bottom:18px; }
+  @media (max-width:480px) { .espaces { grid-template-columns:1fr; } }
+  .espaces > * { display:block; padding:10px; border:1px solid var(--champ); border-radius:10px; background:#fff; color:var(--marine); font:inherit; font-size:13px; line-height:1.3; text-align:left; text-decoration:none; cursor:pointer; transition:border-color 150ms, background-color 150ms; }
+  .espaces > *:hover, .espaces [aria-pressed=true] { border-color:var(--marine); } .espaces [aria-pressed=true] { background:var(--teinte); }
+  .espaces b, .espaces span { display:block; } .espaces span { margin-top:2px; font-size:12px; color:var(--gris); }
+  #menu a { margin-left:auto; align-self:center; padding:14px 16px; color:#fff; font-weight:500; white-space:nowrap; }
   #e-auth form .btn[type=submit] { width:100%; padding:11px; }
 
   /* Espace professeur : une colonne, grandes zones à toucher, texte 16 px (pas de zoom sur iPhone) */
@@ -242,16 +248,21 @@
     <div class="plaque"><div class="logo" role="img" aria-label="ENSUP Afrique"></div></div>
     <div style="--d:1">
       <h2>Suivi des cours</h2>
-      <p class="sous-titre">Espace des assistants de suivi et de la direction des études.</p>
+      <p class="sous-titre">Programmation, suivi des cours et espace étudiant.</p>
       <span class="trait" aria-hidden="true"></span>
     </div>
     <ol class="etapes">
-      <li style="--d:3"><span><b>Le professeur</b> note son cours depuis son téléphone, avant de quitter la salle.</span></li>
-      <li style="--d:4"><span><b>L'assistant de suivi</b> complète la semaine, puis la soumet.</span></li>
-      <li style="--d:5"><span><b>La direction des études</b> vérifie la semaine et télécharge le tableau Excel.</span></li>
+      <li style="--d:3"><span><b>La programmation</b> crée l'emploi du temps et le publie.</span></li>
+      <li style="--d:4"><span><b>Professeurs, assistants et direction</b> suivent les cours de la semaine.</span></li>
+      <li style="--d:5"><span><b>L'étudiant</b> voit son planning, les cours déprogrammés et les exercices.</span></li>
     </ol>
   </aside>
   <div class="centre panel">
+    <div class="espaces" role="group" aria-label="Choisir un espace">
+      <button type="button" data-espace="suivi" aria-pressed="true"><b>Suivi des cours</b><span>Assistants et direction</span></button>
+      <button type="button" data-espace="programmation" aria-pressed="false"><b>Programmation</b><span>Emplois du temps</span></button>
+      <a href="etudiant.html"><b>Étudiant</b><span>Sans compte</span></a>
+    </div>
     <div class="sous"><button class="on" data-auth="connexion">Connexion</button><button data-auth="inscription">Créer un compte</button></div>
     <form id="f-connexion">
       <label>E-mail<input type="email" id="c-email" required autocomplete="username"></label><br>
@@ -296,6 +307,8 @@
     <button data-o="parametrage">Paramétrage</button>
     <button data-o="verification" class="dir">Vérification</button>
     <button data-o="comptes" class="dir">Comptes</button>
+    <button data-o="exercices" id="m-exercices">Exercices</button>
+    <a href="programmation.html">Emploi du temps</a>
   </nav>
   <main>
     <section class="onglet on" id="o-saisie">
@@ -354,6 +367,15 @@
       </div>
     </section>
 
+    <section class="onglet" id="o-exercices">
+      <div class="panel">
+        <p style="margin-top:0">Supports, exercices et devoirs visibles par les étudiants de la classe. Le professeur peut aussi en ajouter depuis son lien personnel.</p>
+        <div class="row"><label>Niveau<select id="x-niveau"></select></label><label style="flex:1;min-width:220px">Module et classe<select id="x-aff"></select></label></div>
+        <div id="x-corps"></div>
+        <div id="m-exo" class="msg"></div>
+      </div>
+    </section>
+
     <section class="onglet" id="o-comptes">
       <div class="panel">
         <p style="margin-top:0">Valider les comptes : choisir le rôle et, pour un assistant, ses niveaux. La direction et l'administrateur voient tout.</p>
@@ -375,7 +397,7 @@ const sb = supabase.createClient(CONFIG.url, CONFIG.cle);
 const TYPES = ["PRISE DE CONTACT","COURS","TD/TP","EVALUATION","EXAMEN","RATTRAPAGE","ANNULE","DEPROGRAMME","TERRAIN"];
 const SANS_COURS = t => t === "ANNULE" || t === "DEPROGRAMME";   // 0 hour, cumul unchanged
 const TEXTE_SANS = { ANNULE: "COURS ANNULE", DEPROGRAMME: "COURS DEPROGRAMME" };
-const ROLES = { EN_ATTENTE: "En attente", ASSISTANT: "Assistant(e) suivi des cours", DIRECTION: "Direction des études", ADMIN: "Administrateur" };
+const ROLES = { EN_ATTENTE: "En attente", ASSISTANT: "Assistant(e) suivi des cours", PROGRAMMATION: "Responsable de la programmation", DIRECTION: "Direction des études", ADMIN: "Administrateur" };
 const STATUTS = { BROUILLON: "Brouillon", SOUMISE: "Soumise", VERIFIEE: "Vérifiée", A_CORRIGER: "À corriger" };
 let moi = null, NIV = [];
 const cacheNiveau = {};
@@ -457,6 +479,9 @@ function defiler() {
 addEventListener("scroll", defiler, { passive: true });
 
 // ================================================================ connexion
+let espace = new URLSearchParams(location.search).get("espace") === "programmation" ? "programmation" : "suivi";   // where to go after signing in
+function choisirEspace(e) { espace = e; document.querySelectorAll("[data-espace]").forEach(b => b.setAttribute("aria-pressed", b.dataset.espace === e)); }
+document.querySelectorAll("[data-espace]").forEach(b => b.onclick = () => choisirEspace(b.dataset.espace)); choisirEspace(espace);
 document.querySelectorAll("[data-auth]").forEach(b => b.onclick = () => {
   document.querySelectorAll("[data-auth]").forEach(x => x.classList.toggle("on", x === b));
   $("#f-connexion").style.display = b.dataset.auth === "connexion" ? "" : "none";
@@ -500,8 +525,10 @@ async function demarrer() {
   moi = { ...p, niveaux: (pn || []).map(x => x.niveau_id) };
   $("#qui").innerHTML = `<b>${esc(moi.nom || moi.email)}</b><span>${esc(ROLES[moi.role])}</span>`;
   if (moi.role === "EN_ATTENTE") return ecran("attente");
+  const programme = moi.role === "PROGRAMMATION";                       // scheduler: only the settings here, the rest is in programmation.html
+  if (espace === "programmation" || (programme && location.hash !== "#parametrage")) return location.replace("programmation.html");
   const { data: n } = await sb.from("niveaux").select("*").order("ordre");
-  NIV = estDirection() ? (n || []) : (n || []).filter(x => moi.niveaux.includes(x.id));
+  NIV = estDirection() || programme ? (n || []) : (n || []).filter(x => moi.niveaux.includes(x.id));
   document.querySelectorAll(".dir").forEach(x => x.style.display = estDirection() ? "" : "none");
   // week actions only make sense once a week is loaded (dessinerSaisie shows the right ones)
   if (!SA.D) ["#s-enregistrer", "#s-soumettre", "#s-retirer", "#s-verifier", "#s-renvoyer"].forEach(s => $(s).style.display = "none");
@@ -510,7 +537,10 @@ async function demarrer() {
   if (!$("#s-date").value) $("#s-date").value = iso(new Date());
   ecran("app");
   document.querySelector('#menu [data-o="saisie"]').textContent = lecteur() ? "Tableau de la semaine" : "Saisie de la semaine";
+  document.querySelector('#menu [data-o="saisie"]').style.display = programme ? "none" : "";
+  $("#m-exercices").style.display = ["ASSISTANT", "ADMIN"].includes(moi.role) ? "" : "none";
   if (lecteur()) document.querySelector('#menu [data-o="verification"]').click();
+  if (location.hash === "#parametrage") document.querySelector('#menu [data-o="parametrage"]').click();
   if (!NIV.length) msg("#m-saisie", "Aucun niveau attribué à votre compte : demander à la direction.", false);
 }
 
@@ -523,6 +553,7 @@ document.querySelectorAll("#menu button").forEach(b => b.onclick = () => {
   if (b.dataset.o === "parametrage") ouvrirParam();
   if (b.dataset.o === "comptes") dessinerComptes();
   if (b.dataset.o === "verification") listerSemaines();
+  if (b.dataset.o === "exercices") ouvrirExercices();
 });
 
 // ================================================================ données d'un niveau
@@ -570,6 +601,7 @@ async function chargerSaisie(forcer = true) {
   let D; try { D = await donneesNiveau(nid, forcer); } catch (e) { return msg("#m-saisie", "Chargement impossible : " + e.message, false); } finally { $("#s-cartes").classList.remove("charge"); }
   SA.animer = SA.nid !== nid || SA.sem !== sem;   // another week: its cards slide in; saving the same week redraws quietly
   Object.assign(SA, { nid, sem, type: n.type_semaine, D, supprimer: [], statut: D.semaines.find(x => x.semaine === sem) || null });
+  SA.prog = await creneauxSemaine(nid, sem);
   const deja = D.seances.filter(x => x.semaine === sem);
   SA.lignes = deja.map(x => ({ ...x }));
   for (const a of D.affectations) {
@@ -582,9 +614,21 @@ async function chargerSaisie(forcer = true) {
     SA.lignes.push({ affectation_id: a.id, semaine: sem, seance: 1, type: avant ? "COURS" : "PRISE DE CONTACT", heures: h, contenu: "", objectif: "",
                      obs_prof: "NEANT", obs_classe: "NEANT", actions: "RAS", presents: null, effectif: a.effectif ?? null });
   }
+  // deprogrammed by the scheduler and nothing typed yet: the line is prepared, the assistant only has to save
+  for (const r of SA.lignes) { const k = SA.prog[r.affectation_id]; if (!r.id && k?.length && k.every(c => c.statut === "DEPROGRAMME")) sansCours(r, "DEPROGRAMME"); }
   SA.lignes.sort((x, y) => comparer(ordreSeance(D, x), ordreSeance(D, y)));
   dessinerSaisie();
 }
+// timetable of the week by attributed module; the entry still works without it
+async function creneauxSemaine(nid, sem) {
+  const r = {};
+  try {
+    const l = await lireTout(() => sb.from("creneaux").select("id, affectation_id, jour, debut, fin, statut, motif, salles(nom, lieu)").gte("jour", sem).lte("jour", plus(sem, 6)).order("jour").order("id"));
+    l.forEach(c => (r[c.affectation_id] ||= []).push(c));
+  } catch (e) { console.warn("Emploi du temps indisponible", e.message); }
+  return r;
+}
+const texteCreneau = c => `${jour(c.jour).toLocaleDateString("fr-FR", { weekday: "short", day: "2-digit", month: "2-digit" })} ${c.debut.slice(0, 5)} à ${c.fin.slice(0, 5)}${c.salles ? `, ${c.salles.nom} ${c.salles.lieu}` : ""}${c.statut === "DEPROGRAMME" ? ` (déprogrammé${c.motif ? " : " + c.motif : ""})` : ""}`;
 // module order, then session number within the week (catch-up sessions right under the usual one)
 function ordreSeance(D, x) { return [...D.ordre(D.aff[x.affectation_id]), x.seance || 1]; }
 function nouvelleSeance(r, a) {
@@ -680,7 +724,9 @@ function majCarte(c) {
   const avant = SA.D.cumul(r.affectation_id, SA.sem, false) + SA.lignes.filter(x => x.affectation_id === r.affectation_id && (x.seance || 1) < (r.seance || 1) && !SANS_COURS(x.type)).reduce((s, x) => s + (+x.heures || 0), 0), apres = avant + (SANS_COURS(r.type) ? 0 : (+r.heures || 0));
   const taux = r.presents != null && +r.effectif ? Math.round(100 * r.presents / r.effectif) + " %" : "-";
   const parProf = r.prof_le ? `<b style="color:var(--marine)">Envoyé par le professeur le ${new Date(r.prof_le).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}${r.jour ? ` (cours du ${dateFr(r.jour)})` : ""}.</b><br>` : "";
-  c.querySelector(".meta").innerHTML = parProf + (SANS_COURS(r.type) ? `<b style="color:var(--rouge)">${TEXTE_SANS[r.type]} cette semaine, cumul maintenu.</b><br>` : "") + `Cumul avant : <b>${avant} H</b> · après : <b>${apres} H</b> / ${esc(a.volume)} H prévues · Présence : <b>${taux}</b>`;
+  const k = SA.prog?.[r.affectation_id] || [], tousOff = k.length > 0 && k.every(x => x.statut === "DEPROGRAMME");
+  const prevu = k.length ? `Emploi du temps : ${esc(k.map(texteCreneau).join(" ; "))}<br>` + (tousOff && !SANS_COURS(r.type) ? `<b style="color:var(--rouge)">Déprogrammé dans l'emploi du temps : vérifier le type de cette ligne.</b><br>` : !tousOff && r.id && r.type === "DEPROGRAMME" ? `<b style="color:var(--rouge)">Ce cours est maintenu dans l'emploi du temps : vérifier le type de cette ligne.</b><br>` : "") : "";
+  c.querySelector(".meta").innerHTML = parProf + prevu + (SANS_COURS(r.type) ? `<b style="color:var(--rouge)">${TEXTE_SANS[r.type]} cette semaine, cumul maintenu.</b><br>` : "") + `Cumul avant : <b>${avant} H</b> · après : <b>${apres} H</b> / ${esc(a.volume)} H prévues · Présence : <b>${taux}</b>`;
   const pb = problemes(r); c.classList.toggle("bad", pb.length > 0);
   let al = c.querySelector(".alerte");
   if (pb.length && !al) { al = document.createElement("div"); al.className = "alerte"; c.querySelector(".grille").after(al); }
@@ -1116,8 +1162,10 @@ function formulaireProf(m) {
         <label>Observation (facultatif)<input id="pf-obs" list="dl-obs" maxlength="500" value="${esc(s?.obs_prof || "NEANT")}"></label>
         <button class="btn large" id="pf-envoyer" type="submit" ${verrou ? "disabled" : ""}>${s ? "Renvoyer la correction" : "Envoyer"}</button>
       </form>
+      <button class="btn sec large" id="pf-exo" type="button">Exercices et supports pour la classe</button>
     </div>`;
   $("#pf-retour").onclick = () => listeCoursProf();
+  $("#pf-exo").onclick = () => { effacer("#m-prof"); exercicesProf(m); };
   $("#pf-form").onsubmit = async e => {
     e.preventDefault();
     const b = $("#pf-envoyer"), texte = b.textContent; b.disabled = true; b.textContent = "Envoi en cours...";
@@ -1134,6 +1182,52 @@ function formulaireProf(m) {
       <button class="btn sec large" id="pf-autre">Remplir un autre cours</button>`;
     $("#pf-autre").onclick = () => portailProf();
   };
+}
+
+// ================================================================ exercices et supports (assistant : base ; professeur : lien personnel)
+const TYPES_EXO = { EXERCICE: "Exercice", DEVOIR: "Devoir à rendre", SUPPORT: "Support de cours" };
+const lienSur = u => /^https?:\/\//i.test(u || "") ? `<br><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Ouvrir le lien</a>` : "";
+// zone: container; liste: rows; ajouter(o) and supprimer(id) return an error text or nothing; suppr(x): may this row be removed here
+function dessinerExercices(zone, liste, suppr, ajouter, supprimer) {
+  zone.innerHTML = (liste.length ? liste.map(x => `<div class="carte"><b>${esc(x.titre)}</b><div class="meta">${TYPES_EXO[x.type]}${x.echeance ? ", à rendre le " + dateFr(x.echeance) : ""}${x.par_prof ? ", ajouté par le professeur" : ""}${x.consigne ? `<br><span style="white-space:pre-line">${esc(x.consigne)}</span>` : ""}${lienSur(x.lien)}</div>
+      ${suppr(x) ? `<button type="button" class="btn del petit" data-xsup="${x.id}" style="margin-top:8px">Supprimer</button>` : ""}</div>`).join("") : `<p class="vide">Aucun exercice ni support pour ce module.</p>`) +
+    `<form class="carte"><b>Ajouter</b><label>Type<select name="type">${Object.entries(TYPES_EXO).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label><br>
+      <label>Titre<input name="titre" required maxlength="200"></label><br><label>Consigne (facultatif)<textarea name="consigne" rows="3" maxlength="4000"></textarea></label><br>
+      <label>Lien vers le document (facultatif, Drive par exemple)<input type="url" name="lien" maxlength="1000" pattern="https?://.+" placeholder="https://"></label><br>
+      <label>À rendre le (facultatif)<input type="date" name="echeance"></label><br><button class="btn">Publier pour la classe</button></form>`;
+  zone.querySelectorAll("[data-xsup]").forEach(b => b.onclick = async () => { if (confirm("Supprimer cet élément ? Les étudiants ne le verront plus.")) { b.disabled = true; await supprimer(b.dataset.xsup); b.disabled = false; } });
+  zone.querySelector("form").onsubmit = async e => {
+    e.preventDefault(); const v = Object.fromEntries(new FormData(e.target)), b = e.target.querySelector("button"); b.disabled = true;
+    await ajouter({ type: v.type, titre: v.titre.trim(), consigne: v.consigne.trim(), lien: v.lien.trim(), echeance: v.echeance || null }); b.disabled = false;
+  };
+}
+async function ouvrirExercices() {
+  if (!$("#x-niveau").options.length) $("#x-niveau").innerHTML = $("#s-niveau").innerHTML;
+  effacer("#m-exo");
+  let D; try { D = await donneesNiveau($("#x-niveau").value); } catch (e) { return msg("#m-exo", "Chargement impossible : " + e.message, false); }
+  const l = D.affectations.filter(a => D.sem[a.semestre_id]?.date_debut).sort((a, b) => comparer(D.ordre(a), D.ordre(b)));
+  $("#x-aff").innerHTML = l.map(a => `<option value="${a.id}">${esc(D.bloc(a))} : ${esc(libelle(a))}</option>`).join("");
+  listerExercices();
+}
+async function listerExercices() {
+  const a = $("#x-aff").value; if (!a) { $("#x-corps").innerHTML = `<p class="vide">Aucun module en cours pour ce niveau.</p>`; return; }
+  const { data, error } = await sb.from("exercices").select("*").eq("affectation_id", a).order("created_at", { ascending: false });
+  if (error) return msg("#m-exo", "Chargement impossible : " + error.message, false);
+  if ($("#x-aff").value !== a) return;                                  // another module was chosen meanwhile
+  const fin = async ({ error }, t) => { if (error) return msg("#m-exo", "Refusé : " + error.message, false); await listerExercices(); msg("#m-exo", t, true); };
+  dessinerExercices($("#x-corps"), data, () => true, async o => fin(await sb.from("exercices").insert({ ...o, affectation_id: a }), "Publié pour la classe."), async id => fin(await sb.from("exercices").delete().eq("id", id), "Supprimé."));
+}
+$("#x-niveau").onchange = ouvrirExercices; $("#x-aff").onchange = () => { effacer("#m-exo"); listerExercices(); };
+async function exercicesProf(m) {
+  $("#pf-corps").innerHTML = `<button class="lien" id="pf-retour">Changer de cours</button><h3>${esc(m.module)}</h3><div class="meta">${esc(detailCours(m))}</div><div id="pf-exos"></div>`;
+  $("#pf-retour").onclick = () => listeCoursProf();
+  const { data, error } = await sb.rpc("prof_exercices", { p_jeton: PF.jeton });
+  if (error) return msg("#m-prof", "Chargement impossible : vérifiez la connexion internet.", false);
+  if (!$("#pf-exos")) return;
+  const fin = async ({ error }, t) => { if (error) return msg("#m-prof", error.code === "P0001" ? error.message : "Envoi impossible : vérifiez la connexion internet et réessayez.", false); await exercicesProf(m); msg("#m-prof", t, true); };
+  dessinerExercices($("#pf-exos"), data.filter(x => x.affectation_id === m.affectation_id), x => x.par_prof,
+    async o => fin(await sb.rpc("prof_exercice_ajouter", { p_jeton: PF.jeton, p_affectation: m.affectation_id, p_type: o.type, p_titre: o.titre, p_consigne: o.consigne, p_lien: o.lien, p_echeance: o.echeance }), "Publié pour la classe."),
+    async id => fin(await sb.rpc("prof_exercice_supprimer", { p_jeton: PF.jeton, p_id: id }), "Supprimé."));
 }
 
 // ================================================================ démarrage
