@@ -42,7 +42,7 @@ const TYPES = ["COURS", "TD/TP", "EVALUATION", "EXAMEN", "RATTRAPAGE"];
 const A_DEFINIR = "PROFESSEUR A DEFINIR";                                 // prof provisoire : jamais en conflit
 const COULEURS = ["#2e5aac", "#c2410c", "#1c7a4d", "#7c3aa8", "#b7791f", "#0e7490", "#be2b57", "#4d5b2f"];
 let moi = null, R = null;                                                // R : référentiel (niveaux, modules attribués, salles...)
-const E = { niveau: "", groupe: "", filiere: "", vue: "periode", semestre: "", sem: auj(), cren: [], du: "", au: "" };   // vue : toute la période, ou une semaine
+const E = { campus: "", niveau: "", groupe: "", filiere: "", vue: "periode", semestre: "", sem: auj(), cren: [], du: "", au: "" };   // vue : toute la période, ou une semaine
 const peut = () => ["PROGRAMMATION", "ADMIN"].includes(moi.role), deprog = () => peut() || moi.role === "ASSISTANT";
 
 // ================================================================ données
@@ -68,6 +68,13 @@ const charger = (du, au) => lireTout(() => sb.from("creneaux").select("*").gte("
 const typeSem = () => R.N[E.niveau]?.type_semaine;
 const debutSem = i => typeSem() === "SAM-DIM" ? plus(i, -((jour(i).getDay() + 1) % 7)) : lundi(i);
 async function semaine() { const n = tour, du = debutSem(E.sem), au = plus(du, 6), cren = await charger(du, au); if (n === tour) Object.assign(E, { du, au, cren }); }   // réponse dépassée : ignorée
+// chaque campus a ses niveaux et ses salles (campusDe : export-emploi.js). Dakar réunit le Siège et les Campus 2, 3 et 4.
+const VILLES = { DAKAR: "Dakar", THIES: "Thiès", MBOUR: "Mbour" }, CLE_CAMPUS = "ensup-campus";
+const niveauxDe = c => R.niveaux.filter(n => campusDe(n.code) === c), sallesCampus = () => R.salles.filter(x => campusDe(x.lieu) === E.campus);
+const mesCampus = () => Object.keys(VILLES).filter(c => niveauxDe(c).length);
+function allerCampus(c) { const l = mesCampus(); E.campus = l.includes(c) ? c : l[0]; localStorage.setItem(CLE_CAMPUS, E.campus); E.niveau = niveauxDe(E.campus)[0].id; E.groupe = E.filiere = E.semestre = ""; }
+const barreCampus = () => `<div class="row sans-print" role="group" aria-label="Campus" style="margin-bottom:16px"><b>Campus</b>${mesCampus().map(c => `<button class="btn ${c === E.campus ? "" : "sec"} petit" type="button" data-a="campus" data-v="${c}" aria-pressed="${c === E.campus}">${VILLES[c]}</button>`).join("")}</div>`;
+const parSite = (l, f) => [...new Set(l.map(x => x.lieu))].map(k => f(k, l.filter(x => x.lieu === k))).join("");
 const nomSalle = x => x ? x.nom + (x.lieu ? ", " + x.lieu : "") : "";
 const nomAff = a => `${a.module}, ${a.prof}`;
 const nomClasse = a => a.groupe + (filieres(a.filieres).length ? " " + a.filieres : "");
@@ -105,7 +112,7 @@ const duNiveau = () => Object.values(R.A).filter(a => a.niveau === E.niveau);
 const visibles = () => E.cren.filter(c => { const a = R.A[c.affectation_id]; return a && a.niveau === E.niveau && concerne(a, E); });
 const actives = j => duNiveau().filter(a => a.semestre.date_debut && a.au >= j && concerne(a, E)).sort((a, b) => (a.groupe + a.module).localeCompare(b.groupe + b.module));
 const opt = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(t)}</option>`;
-const choixNiveau = () => `<label>Niveau<select data-f="niveau">${R.niveaux.map(n => opt(n.id, `${n.code}, ${n.libelle}`, E.niveau)).join("")}</select></label>`;
+const choixNiveau = () => `<label>Niveau<select data-f="niveau">${niveauxDe(E.campus).map(n => opt(n.id, `${n.code}, ${n.libelle}`, E.niveau)).join("")}</select></label>`;
 const couleur = a => COULEURS[[...a.module].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COULEURS.length];
 const duSemestre = () => [...new Map(duNiveau().map(a => [a.semestre.id, a.semestre])).values()].sort((a, b) => a.annee.localeCompare(b.annee) || a.ordre - b.ordre);
 const indice = i => (jour(i).getDay() + 6) % 7;                          // 0 = lundi
@@ -115,7 +122,7 @@ const memeSerie = (x, y) => x.affectation_id === y.affectation_id && indice(x.jo
 function series(l) { const r = []; for (const c of l) { const g = r.find(g => memeSerie(g[0], c)); g ? g.push(c) : r.push([c]); } return r; }
 const courte = i => fmt(i, { day: "numeric", month: "short" });
 const avisBrouillon = (n, ou, v) => n ? `<div class="avis sans-print"><div class="row"><span>${s(n, "séance")} en brouillon ${ou} : les étudiants ne les voient pas encore.</span>${peut() ? `<button class="btn petit" data-a="publier">Publier ${v}</button>` : ""}</div></div>` : "";
-const enTete = t => `<div class="tete" style="margin-top:20px"><h2>${esc([R.N[E.niveau]?.code, E.groupe, E.filiere].filter(Boolean).join(" "))}, ${t}</h2>${peut() && E.du ? '<button class="btn" data-a="ajouter">Ajouter un cours</button>' : ""}</div>`;
+const enTete = t => `<div class="tete" style="margin-top:20px"><h2>${esc([R.N[E.niveau]?.code, E.campus === "DAKAR" ? "DAKAR" : "", E.groupe, E.filiere].filter(Boolean).join(" "))}, ${t}</h2>${peut() && E.du ? '<button class="btn" data-a="ajouter">Ajouter un cours</button>' : ""}</div>`;
 function carte(c, l, detail) {                                           // l : la séance, ou toutes celles de la série
   const a = R.A[c.affectation_id], k = l.flatMap(x => conflits(x, E.cren)), avec = [...new Set(E.cren.filter(y => y.affectation_id !== c.affectation_id && y.jour === c.jour && y.statut === c.statut && commun(c, y)).map(y => nomClasse(R.A[y.affectation_id])))];
   return `<button class="evt ${l.every(x => x.statut === "DEPROGRAMME") ? "annule" : ""} ${l.every(x => x.publie) ? "" : "brouillon"} ${k.length ? "conflit" : ""}" data-a="ouvrir" data-id="${c.id}" ${k.length ? `title="${esc(resume(k).join("\n"))}"` : ""}>${hm(c.debut)} à ${hm(c.fin)}<br><span class="rond" style="--c:${couleur(a)}"></span><b>${esc(a.module)}</b><br>${esc(a.prof)}<br>${esc(nomClasse(a))}${avec.length ? `<br>Cours commun avec ${esc(avec.join(", "))}` : ""}<br>${esc(nomSalle(R.S[c.salle_id]) || "Salle à préciser")}${c.type !== "COURS" ? `<br><span class="puce">${esc(c.type)}</span>` : ""}${detail}${l.every(x => x.publie) ? "" : "<br>Brouillon"}${k.length ? `<br><span class="puce err">${k.some(x => x.dur) ? "Doublon" : "Classe déjà en cours"}</span>` : ""}</button>`;
@@ -168,12 +175,12 @@ const V = {
   },
   async salles() {
     const q = E.libre || { j: auj(), d: "08:00", f: "11:00" }, occ = E.libre ? await charger(q.j, q.j) : [];
-    const pris = new Set(occ.filter(c => c.statut === "PREVU" && hm(c.debut) < q.f && q.d < hm(c.fin)).map(c => c.salle_id)), libres = R.salles.filter(x => x.actif && !pris.has(x.id));
-    return `<div class="tete"><h2>Salles</h2>${peut() ? '<button class="btn" data-a="salle">Ajouter une salle</button>' : ""}</div>
+    const pris = new Set(occ.filter(c => c.statut === "PREVU" && hm(c.debut) < q.f && q.d < hm(c.fin)).map(c => c.salle_id)), libres = sallesCampus().filter(x => x.actif && !pris.has(x.id));
+    return `<div class="tete"><h2>Salles de ${VILLES[E.campus]}</h2>${peut() ? '<button class="btn" data-a="salle">Ajouter une salle</button>' : ""}</div>
       <form class="panel" id="f-libre"><h3>Trouver une salle libre</h3><div class="actions-form" style="margin-top:10px"><label>Jour<input type="date" name="j" value="${q.j}" required></label><label>De<input type="time" name="d" value="${q.d}" required></label><label>À<input type="time" name="f" value="${q.f}" required></label><button class="btn">Chercher</button></div>
         ${E.libre ? `<p role="status">${q.f <= q.d ? "L'heure de fin doit être après l'heure de début." : libres.length ? `<b>${s(libres.length, "salle")} libre${libres.length > 1 ? "s" : ""}</b> : ${libres.map(x => esc(nomSalle(x)) + (x.capacite ? ` (${x.capacite} places)` : "")).join(" ; ")}.` : "Aucune salle libre sur ce créneau."}</p>` : ""}
         ${moi.role === "ASSISTANT" ? '<p class="petit-txt">Votre compte ne voit que les cours de vos niveaux : une salle peut être prise par un autre niveau.</p>' : ""}</form>
-      <div class="panel defile" style="margin-top:16px"><table><tr><th>Salle</th><th>Lieu</th><th>Places</th><th>Équipement</th><th></th></tr>${R.salles.map(x => `<tr><td><b>${esc(x.nom)}</b>${x.actif ? "" : ' <span class="puce err">Fermée</span>'}</td><td>${esc(x.lieu)}</td><td>${x.capacite || "À compléter"}</td><td>${esc(x.equipement)}</td><td>${peut() ? `<button class="btn sec petit" data-a="salle" data-id="${x.id}" aria-label="Modifier ${esc(nomSalle(x))}">Modifier</button>` : ""}</td></tr>`).join("")}</table></div>`;
+      <div class="panel defile" style="margin-top:16px"><table><tr><th>Salle</th><th>Places</th><th>Équipement</th><th></th></tr>${parSite(sallesCampus(), (site, l) => `<tr><th colspan="4" scope="rowgroup">${esc(site)}, ${s(l.length, "salle")}</th></tr>` + l.map(x => `<tr><td><b>${esc(x.nom)}</b>${x.actif ? "" : ' <span class="puce err">Fermée</span>'}</td><td>${x.capacite || "À compléter"}</td><td>${esc(x.equipement)}</td><td>${peut() ? `<button class="btn sec petit" data-a="salle" data-id="${x.id}" aria-label="Modifier ${esc(nomSalle(x))}">Modifier</button>` : ""}</td></tr>`).join(""))}</table></div>`;
   },
   async liens() {
     const c = new Map(); for (const a of duNiveau().filter(a => a.semestre.date_debut)) for (const g of atomes(a.groupe)) { const f = filieres(a.filieres); for (const x of f.length ? f : [""]) c.set(g + "|" + x, [g, x]); }
@@ -193,7 +200,7 @@ async function dessiner(entree) {
   const f = document.activeElement?.dataset, memo = f?.f || f?.a ? { ...f } : null;
   let h; try { h = await V[p](); } catch (e) { h = `<div class="avis err">Chargement impossible : ${esc(e.message)}. Vérifier la connexion internet puis recharger la page.</div>`; }
   if (n !== tour) return;                                                // un affichage plus récent est en route
-  v.innerHTML = h; v.classList.remove("entre"); if (entree) { void v.offsetWidth; v.classList.add("entre"); scrollTo(0, 0); }
+  v.innerHTML = (mesCampus().length > 1 ? barreCampus() : "") + h; v.classList.remove("entre"); if (entree) { void v.offsetWidth; v.classList.add("entre"); scrollTo(0, 0); }
   else if (memo) [...v.querySelectorAll("[data-a],[data-f]")].find(e => ["a", "f", "id", "v"].every(k => e.dataset[k] === memo[k]))?.focus({ preventScroll: true });
 }
 let minuterie;
@@ -221,7 +228,7 @@ function fenetreCours(x) {
     + champ("type", "Type", `<select name="type" ${dis}>${TYPES.map(t => opt(t, t, x?.type || "COURS")).join("")}</select>`)
     + champ("debut", "Heure de début", `<input type="time" name="debut" required value="${hm(x?.debut || "08:00")}" ${dis}>`) + champ("fin", "Heure de fin", `<input type="time" name="fin" required value="${hm(x?.fin || plusTard("08:00", +aff[0].heures_seance))}" ${dis}>`)
     + (dans ? champ("du", "Du", `<input type="date" name="du" required value="${serie?.[0].jour || E.du}" ${dis}>`) + champ("au", "Au", `<input type="date" name="au" required value="${serie?.at(-1).jour || E.au}" ${dis}>`) : "")
-    + champ("salle_id", "Salle", `<select name="salle_id" ${dis}>${opt("", "À préciser", x?.salle_id || "")}${R.salles.filter(q => q.actif || q.id === x?.salle_id).map(q => opt(q.id, nomSalle(q) + (q.capacite ? ` (${q.capacite} places)` : ""), x?.salle_id)).join("")}</select>`, 1)
+    + champ("salle_id", "Salle", `<select name="salle_id" ${dis}>${opt("", "À préciser", x?.salle_id || "")}${parSite(R.salles.filter(q => q.actif && campusDe(q.lieu) === E.campus || q.id === x?.salle_id), (site, l) => `<optgroup label="${esc(site)}">${l.map(q => opt(q.id, nomSalle(q) + (q.capacite ? ` (${q.capacite} places)` : ""), x?.salle_id)).join("")}</optgroup>`)}</select>`, 1)
     + (dans ? '<p id="compte" class="petit-txt large" role="status"></p>' : "")
     + (debute && !ro ? '<label class="chk large"><input type="checkbox" name="passe" checked>Ne pas toucher aux séances déjà passées</label>' : "")
     + (serie ? '<p class="petit-txt large">Pour déplacer ou déprogrammer une seule date, ouvrir la vue « Une semaine ».</p>' : "")
@@ -321,13 +328,14 @@ $("#dlg-suppr").onclick = () => occupe(async () => {
 });
 function fenetreSalle(x) {
   F = { sorte: "salle", x };
-  $("#champs").innerHTML = champ("nom", "Nom", `<input name="nom" required value="${esc(x?.nom)}">`) + champ("lieu", "Site ou campus", `<input name="lieu" list="dl-lieux" value="${esc(x?.lieu)}"><datalist id="dl-lieux">${[...new Set(R.salles.map(q => q.lieu))].map(l => `<option value="${esc(l)}">`).join("")}</datalist>`)
+  $("#champs").innerHTML = champ("nom", "Nom", `<input name="nom" required value="${esc(x?.nom)}">`) + champ("lieu", `Site (campus de ${VILLES[E.campus]})`, `<input name="lieu" list="dl-lieux" required value="${esc(x ? x.lieu : E.campus === "DAKAR" ? "" : E.campus)}"><datalist id="dl-lieux">${[...new Set(sallesCampus().map(q => q.lieu))].map(l => `<option value="${esc(l)}">`).join("")}</datalist>`)
     + champ("capacite", "Places", `<input name="capacite" type="number" min="1" value="${esc(x?.capacite)}">`) + champ("equipement", "Équipement", `<input name="equipement" value="${esc(x?.equipement)}" placeholder="Projecteur, ordinateurs...">`)
     + `<label class="chk large"><input type="checkbox" name="actif" ${x?.actif === false ? "" : "checked"}>Salle utilisable</label>`;
   $("#dlg-oui").hidden = false; $("#dlg-deprog").hidden = true; $("#dlg-suppr").hidden = !x; ouvrirDlg(x ? "Modifier la salle" : "Ajouter une salle");
 }
 async function enregistrerSalle() {
   const v = saisie(), o = { nom: v.nom.trim().toUpperCase(), lieu: v.lieu.trim().toUpperCase(), capacite: +v.capacite || null, equipement: v.equipement.trim(), actif: !!v.actif };
+  if (campusDe(o.lieu) !== E.campus) return erreur(`Ce site n'est pas sur le campus de ${VILLES[E.campus]}. ${E.campus === "DAKAR" ? "Changer d'abord de campus en haut de la page." : `Écrire ${E.campus} dans le site.`}`);
   const r = F.x ? await sb.from("salles").update(o).eq("id", F.x.id) : await sb.from("salles").insert(o);
   if (r.error?.code === "23505") return erreur("Cette salle existe déjà sur ce site."); verif(r);
   await referentiel(); $("#dlg").close(); annoncer("Salle enregistrée."); dessiner();
@@ -390,6 +398,7 @@ async function exporter() {
 const A = {
   nav: d => { E.sem = +d.v ? plus(E.du, +d.v) : auj(); dessiner(); },
   exporter: () => fenetreExport(), imprimer: () => print(), ajouter: () => fenetreCours(), ouvrir: d => fenetreCours(E.cren.find(c => c.id === d.id)), salle: d => fenetreSalle(R.S[d.id]),
+  campus: d => { if (E.campus === d.v) return; allerCampus(d.v); dessiner(); },
   vue: d => { if (E.vue === d.v) return; E.vue = d.v; if (d.v === "semaine" && E.du && (E.sem < E.du || E.au && E.sem > E.au)) E.sem = E.du; dessiner(); },
   async periode() {
     const du = $("#p-du").value, au = $("#p-au").value; if (!du || !au) return annoncer("Choisir le début et la fin de la période.", true);
@@ -434,7 +443,7 @@ $("#sortir").onclick = async () => { await sb.auth.signOut(); location.href = ".
   if (moi.role === "PROGRAMMATION") { $("#retour").textContent = "Paramétrage"; $("#retour").href = "./#parametrage"; }
   try { await referentiel(); } catch (e) { return $("#vue").innerHTML = `<div class="avis err">Chargement impossible : ${esc(e.message)}</div>`; }
   if (!R.niveaux.length) return $("#vue").innerHTML = '<p class="vide">Aucun niveau attribué à votre compte : demander à la direction.</p>';
-  E.niveau = R.niveaux[0].id; dessiner(true);
+  allerCampus(localStorage.getItem(CLE_CAMPUS)); dessiner(true);
 })();
 </script>
 </body>

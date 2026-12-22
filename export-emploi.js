@@ -17,7 +17,7 @@ const mots = t => String(t || "").toLowerCase().replace(/(^|[\s'’-])(\p{L})/gu
 const heureE = t => +t.slice(0, 2) + "h" + (t.slice(3, 5) === "00" ? "" : t.slice(3, 5));
 const horaire = c => heureE(c.debut) + "-" + heureE(c.fin);
 const dateE = i => fmt(i, { day: "2-digit", month: "long" }).replace(/\p{L}+/u, majuscule);
-const campusDe = code => /THIES/i.test(code) ? "THIES" : /MBOUR/i.test(code) ? "MBOUR" : "DAKAR";
+const campusDe = code => { const t = (code || "").normalize("NFD").replace(/\p{M}/gu, ""); return /THIES/i.test(t) ? "THIES" : /MBOUR/i.test(t) ? "MBOUR" : "DAKAR"; };
 function titreFiliere(l) {
   if (!l.length) return "";
   if (l.includes("GRH")) return "Administration des Entreprises et des Collectivités (" + l.join(" – ") + ")";
