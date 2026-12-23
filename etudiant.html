@@ -17,463 +17,175 @@
 </header>
 <nav id="menu" aria-label="Rubriques"></nav>
 <main id="vue"></main>
-
-<dialog id="dlg" aria-labelledby="dlg-titre">
-  <form id="dlg-form">
-    <h2 id="dlg-titre"></h2>
-    <div id="champs"></div>
-    <p id="dlg-err" role="alert"></p>
-    <div class="row"><button class="btn" type="submit">Enregistrer</button><button class="btn sec" type="button" id="dlg-non">Fermer</button>
-      <button class="btn sec" type="button" id="dlg-annule"></button><button class="btn del pousse" type="button" id="dlg-suppr">Supprimer</button></div>
-  </form>
-</dialog>
-<input type="file" id="fichier" accept=".json,application/json" hidden>
-<div id="annonce" role="status"><span></span><button type="button">Annuler</button></div>
+<div id="annonce" role="status"><span></span></div>
 
 <script src="commun.js"></script>
 <script>
-// ================================================================ réglages faciles à modifier
-const REGLAGES = {
-  cle: "ensup-etudiant-v1",                                            // nom de la sauvegarde dans le navigateur
-  niveaux: ["L1", "L2", "L3", "M1", "M2", "BTS"],
-  sur: 20,                                                             // barème par défaut des notes
-  joursEcheances: 14,                                                  // horizon du tableau de bord
-  joursSauvegarde: 30,                                                 // rappel d'export au-delà
-  langages: ["HTML et CSS", "JavaScript", "Python", "SQL"],            // proposés au premier démarrage
-  typesSeance: ["Cours", "TD/TP", "Rattrapage", "Travail personnel"],
-  couleurs: ["#2e5aac", "#c2410c", "#1c7a4d", "#7c3aa8", "#b7791f", "#0e7490", "#be2b57", "#4d5b2f"],
-};
+// Page de consultation, commune à toutes les filières : l'étudiant ne saisit et ne modifie rien.
+// Seul choix possible, la classe à afficher. Elle est retenue dans le navigateur, avec le dernier planning reçu pour le lire hors connexion.
+const CLE = "ensup-etudiant-classe", CACHE = "ensup-etudiant-v1-planning", JOURS_ECHEANCES = 14;
+const lire = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } };
+const garder = (k, v) => { try { v ? localStorage.setItem(k, JSON.stringify(v)) : localStorage.removeItem(k); } catch (_) {} };
 
-// ================================================================ outils
-const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
-
-// ================================================================ modèle : une définition par liste, utilisée par le formulaire, l'enregistrement et l'import
-const mats = () => D.matieres.map(m => [m.id, m.nom]), langs = () => D.langages.map(l => [l.id, l.nom]);
-const M = {
-  matieres: { un: "une matière", champs: [
-    { c: "nom", l: "Nom de la matière", req: 1, large: 1 }, { c: "prof", l: "Professeur" }, { c: "coef", l: "Coefficient", t: "number", min: 0.5, def: 1 },
-    { c: "couleur", l: "Couleur dans le calendrier", t: "color", def: () => REGLAGES.couleurs[(D?.matieres.length || 0) % REGLAGES.couleurs.length] }, { c: "notes", l: "Remarques", t: "textarea" }] },
-  chapitres: { un: "un chapitre", champs: [{ c: "titre", l: "Titre du chapitre", req: 1, large: 1 }, { c: "matiere", l: "Matière", o: mats, req: 1, ref: "matieres", large: 1 }, { c: "resume", l: "Résumé ou points à revoir", t: "textarea" }] },
-  notes: { un: "une note", champs: [
-    { c: "titre", l: "Évaluation", req: 1, large: 1 }, { c: "matiere", l: "Matière", o: mats, req: 1, ref: "matieres" }, { c: "date", l: "Date", t: "date", def: auj },
-    { c: "note", l: "Note obtenue", t: "number", min: 0, req: 1 }, { c: "sur", l: "Sur", t: "number", min: 1, def: REGLAGES.sur, req: 1 }, { c: "coef", l: "Coefficient", t: "number", min: 0.5, def: 1 }],
-    v: x => x.note > x.sur && "La note dépasse le barème." },
-  seances: { un: "un cours", champs: [
-    { c: "matiere", l: "Matière", o: mats, req: 1, ref: "matieres" }, { c: "type", l: "Type", o: () => REGLAGES.typesSeance.map(x => [x, x]), fixe: 1 },
-    { c: "date", l: "Date (ou premier cours)", t: "date", def: auj, req: 1 }, { c: "repet", l: "Répétition", o: () => [["HEBDO", "Chaque semaine"], ["UNE", "Une seule fois"]], fixe: 1 },
-    { c: "debut", l: "Début", t: "time", def: "08:00", req: 1 }, { c: "fin", l: "Fin", t: "time", def: "11:00", req: 1 },
-    { c: "salle", l: "Salle" }, { c: "au", l: "Jusqu'au (facultatif)", t: "date", si: x => x.repet === "HEBDO" }],
-    v: x => x.fin <= x.debut ? "L'heure de fin doit être après l'heure de début." : x.repet === "HEBDO" && x.au && x.au < x.date && "La date de fin est avant le premier cours." },
-  taches: { un: "une échéance", champs: [
-    { c: "titre", l: "Titre", req: 1, large: 1 }, { c: "type", l: "Type", o: () => [["DEVOIR", "Devoir"], ["EXAMEN", "Examen"], ["TACHE", "Tâche"], ["RAPPEL", "Date importante"]], fixe: 1 },
-    { c: "matiere", l: "Matière", o: mats, ref: "matieres", vide: "Aucune" }, { c: "date", l: "Date", t: "date" }, { c: "heure", l: "Heure", t: "time" }, { c: "details", l: "Détails", t: "textarea" }],
-    v: x => !x.date && (x.type !== "TACHE" ? "Indiquer une date (seule une tâche peut ne pas en avoir)." : x.heure && "Indiquer la date qui va avec l'heure.") },
-  langages: { un: "un langage", champs: [{ c: "nom", l: "Langage", req: 1 }, { c: "niveau", l: "Mon niveau", o: () => ["Débutant", "Intermédiaire", "Avancé"].map(x => [x, x]), fixe: 1 }] },
-  exercices: { un: "un exercice", champs: [
-    { c: "titre", l: "Exercice", req: 1, large: 1 }, { c: "langage", l: "Langage", o: langs, ref: "langages", vide: "Aucun" },
-    { c: "statut", l: "Résultat", o: () => [["A_FAIRE", "À faire"], ["REUSSI", "Réussi"], ["A_REPRENDRE", "À reprendre"]], fixe: 1 },
-    { c: "lien", l: "Lien (facultatif)", t: "url", large: 1 }, { c: "code", l: "Notes ou code", t: "textarea" }] },
-  projets: { un: "un projet", champs: [
-    { c: "nom", l: "Nom du projet", req: 1, large: 1 }, { c: "langage", l: "Langage principal", o: langs, ref: "langages", vide: "Aucun" }, { c: "avancement", l: "Avancement (%)", t: "number", min: 0, max: 100, def: 0 },
-    { c: "lien", l: "Lien (GitHub, site...)", t: "url", large: 1 }, { c: "suite", l: "Prochaine étape", t: "textarea" }] },
-  ressources: { un: "une ressource", champs: [{ c: "titre", l: "Titre", req: 1, large: 1 }, { c: "lien", l: "Lien", t: "url", large: 1 }, { c: "langage", l: "Langage", o: langs, ref: "langages", vide: "Aucun" }, { c: "avis", l: "Pourquoi c'est utile", t: "textarea" }] },
-};
-const LISTES = Object.keys(M);
-const libelle = (t, c, v) => (M[t].champs.find(x => x.c === c).o().find(x => x[0] === v) || ["", ""])[1];
-
-// ================================================================ données : navigateur, export, import
-function vierge() {
-  const d = { version: 1, profil: { nom: "", niveau: REGLAGES.niveaux[0], filiere: "", classe: null }, exporte: "" };
-  LISTES.forEach(t => d[t] = []);
-  d.langages = REGLAGES.langages.map(nom => ({ id: nid(), nom, niveau: "Débutant" }));
-  return d;
-}
-const defaut = f => typeof f.def === "function" ? f.def() : f.def ?? (f.fixe ? f.o()[0][0] : "");
-function valeur(f, v) {                                                // une valeur venue d'un formulaire ou d'un fichier : propre, ou vide
-  v = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : "";
-  if (f.t === "number") { const n = parseFloat(v.replace(",", ".")); return v !== "" && isFinite(n) && n >= (f.min ?? -Infinity) && n <= (f.max ?? Infinity) ? n : ""; }
-  if (f.t === "date") return estDate(v) ? v : "";
-  if (f.t === "time") return /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : "";
-  if (f.t === "color") return /^#[0-9a-f]{6}$/i.test(v) ? v : "";
-  if (f.t === "url") return /^https?:\/\/\S+$/i.test(v) ? v : "";
-  if (f.fixe) return f.o().some(x => x[0] === v) ? v : "";
-  return v.slice(0, 20000);
-}
-// Renvoie des données complètes et saines ; les lignes inutilisables sont écartées et comptées.
-function normaliser(brut) {
-  if (!brut || typeof brut !== "object" || Array.isArray(brut) || !Array.isArray(brut.matieres)) throw new Error("Ce fichier n'est pas une sauvegarde de l'espace étudiant.");
-  if (brut.version > 1) throw new Error("Cette sauvegarde vient d'une version plus récente de l'application.");
-  const d = vierge(); let ecartes = 0;
-  const p = brut.profil || {};
-  d.profil = { nom: String(p.nom || "").slice(0, 80), filiere: String(p.filiere || "").slice(0, 80), niveau: REGLAGES.niveaux.includes(p.niveau) ? p.niveau : REGLAGES.niveaux[0], classe: classeSaine(p.classe) };
-  d.exporte = estDate(brut.exporte) ? brut.exporte : "";
-  for (const t of LISTES) {
-    const vus = new Set(); d[t] = [];
-    for (const l of Array.isArray(brut[t]) ? brut[t] : []) {
-      if (!l || typeof l !== "object" || !l.id || vus.has(String(l.id))) { ecartes++; continue; }
-      const x = { id: String(l.id) };
-      for (const f of M[t].champs) { const v = valeur(f, l[f.c]); x[f.c] = v === "" && (f.fixe || f.t === "color") ? defaut(f) : v; }
-      if (["chapitres", "taches"].includes(t)) x.fait = l.fait === true;
-      if (t === "seances") x.annulees = (Array.isArray(l.annulees) ? l.annulees : []).filter(estDate);
-      if (M[t].champs.some(f => f.req && x[f.c] === "") || M[t].v?.(x)) { ecartes++; continue; }
-      vus.add(x.id); d[t].push(x);
-    }
-  }
-  for (const t of LISTES) for (const f of M[t].champs.filter(f => f.ref)) {   // liens vers une ligne absente
-    const ids = new Set(d[f.ref].map(x => x.id));
-    d[t] = d[t].filter(x => { if (!x[f.c] || ids.has(x[f.c])) return true; if (f.req) { ecartes++; return false; } x[f.c] = ""; return true; });
-  }
-  return { d, ecartes };
-}
-let D = null, illisible = false;
-function charger() {
-  let t = null;
-  try { t = localStorage.getItem(REGLAGES.cle); D = t ? normaliser(JSON.parse(t)).d : vierge(); }
-  catch (e) {                                                          // ne jamais écraser une sauvegarde abîmée sans en garder une copie
-    D = vierge(); illisible = true;
-    try { if (t) localStorage.setItem(REGLAGES.cle + "-abimee", t); } catch (_) {}
-  }
-}
-function sauver() {
-  try { localStorage.setItem(REGLAGES.cle, JSON.stringify(D)); return true; }
-  catch (e) { annoncer("Enregistrement impossible dans ce navigateur (navigation privée ou mémoire pleine). Exporter les données maintenant.", { err: 1 }); return false; }
-}
-function telecharger(nom, texte, type) {
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([texte], { type })); a.download = nom; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
-function exporter() { D.exporte = auj(); telecharger(`espace-etudiant-${auj()}.json`, JSON.stringify(D, null, 2), "application/json"); if (sauver()) annoncer("Sauvegarde téléchargée."); dessiner(); }
-async function importer(f) {
-  try {
-    if (f.size > 5e6) throw new Error("Fichier trop volumineux.");
-    let brut; try { brut = JSON.parse(await f.text()); } catch (_) { throw new Error("Ce fichier n'est pas un JSON lisible."); }
-    const r = normaliser(brut), avant = JSON.stringify(D);
-    if (!estVide() && !confirm("Remplacer toutes les données actuelles par celles du fichier ?")) return;
-    D = r.d; if (sauver()) annoncer("Données importées." + (r.ecartes ? ` Lignes illisibles ignorées : ${r.ecartes}.` : ""), { retour: avant }); dessiner();
-  } catch (e) { annoncer(e.message, { err: 1 }); }
-}
-// Agenda .ics : le téléphone se charge du rappel, même quand la page est fermée
-function agenda() {
-  const l = D.taches.filter(t => t.date && !t.fait);
-  if (!l.length) return annoncer("Aucune échéance à venir à envoyer vers l'agenda.", { err: 1 });
-  const x = v => v.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n"), c = i => i.replace(/-/g, "");
-  const lig = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ENSUP//Espace etudiant//FR"], tampon = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
-  for (const t of l) {
-    const m = trouve("matieres", t.matiere);
-    lig.push("BEGIN:VEVENT", "UID:" + t.id + "@espace-etudiant", "DTSTAMP:" + tampon,
-      ...(t.heure ? [`DTSTART:${c(t.date)}T${t.heure.replace(":", "")}00`, "DURATION:PT1H"] : [`DTSTART;VALUE=DATE:${c(t.date)}`]),
-      "SUMMARY:" + x(libelle("taches", "type", t.type) + " : " + t.titre + (m ? ` (${m.nom})` : "")), ...(t.details ? ["DESCRIPTION:" + x(t.details)] : []),
-      "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Rappel", "TRIGGER:-P1D", "END:VALARM", "END:VEVENT");
-  }
-  lig.push("END:VCALENDAR");
-  telecharger("echeances-ensup.ics", lig.map(v => [...v].reduce((a, k) => { const der = a.length - 1; a[der].length > 35 ? a.push(k) : a[der] += k; return a; }, [""]).join("\r\n ")).join("\r\n") + "\r\n", "text/calendar");
-  annoncer("Fichier agenda téléchargé : l'ouvrir pour l'ajouter au calendrier.");
-}
-
-// ================================================================ planning officiel (lecture seule, publié par la programmation)
-// Deux fonctions publiques de la base ; la dernière réponse est gardée dans le navigateur pour rester lisible hors connexion.
-const CACHE = REGLAGES.cle + "-planning";
-let OFF = null, CLASSES = null, etatOff = "";                            // etatOff : "", "charge", "erreur"
-function classeSaine(c) { return c && /^[0-9a-f-]{36}$/i.test(c.niveau) ? { niveau: c.niveau, groupe: String(c.groupe || "").slice(0, 40), filiere: String(c.filiere || "").slice(0, 40) } : null; }
+// ================================================================ classe et planning publié (deux fonctions publiques de la base, en lecture)
+let CLASSE = null, OFF = null, CLASSES = null, etatOff = "", etatClasses = "", choix = false;   // etatOff : "", "charge", "erreur"
+const classeSaine = c => c && /^[0-9a-f-]{36}$/i.test(c.niveau) ? { niveau: c.niveau, groupe: String(c.groupe || "").slice(0, 40), filiere: String(c.filiere || "").slice(0, 40) } : null;
 async function rpc(f, corps) {
   const r = await fetch(CONFIG.url + "/rest/v1/rpc/" + f, { method: "POST", headers: { "Content-Type": "application/json", apikey: CONFIG.cle }, body: JSON.stringify(corps || {}) });
   if (!r.ok) throw new Error("Serveur indisponible"); return r.json();
 }
 async function actualiser() {
-  const c = D.profil.classe; if (!c || etatOff === "charge") return;
+  const c = CLASSE; if (!c || etatOff === "charge") return;
   etatOff = "charge"; const du = plus(auj(), -35), au = plus(auj(), 60);
   try {
     const r = await rpc("etudiant_planning", { p_niveau: c.niveau, p_du: du, p_au: au });
-    if (D.profil.classe?.niveau !== c.niveau) { etatOff = ""; return actualiser(); }   // classe changée pendant l'attente
-    OFF = { ...r, niveau: c.niveau, du, au, le: new Date().toISOString() }; etatOff = "";
-    try { localStorage.setItem(CACHE, JSON.stringify(OFF)); } catch (_) {}
+    if (CLASSE?.niveau !== c.niveau) { etatOff = ""; return actualiser(); }   // classe changée pendant l'attente
+    OFF = { ...r, niveau: c.niveau, du, au, le: new Date().toISOString() }; etatOff = ""; garder(CACHE, OFF);
   } catch (_) { etatOff = "erreur"; }
-  if (!$("#dlg").open) dessiner();
+  if (!choix) dessiner();
 }
-async function chargerClasses() { if (CLASSES) return; try { CLASSES = await rpc("etudiant_classes"); } catch (_) { CLASSES = null; etatClasses = "erreur"; } majChoix(); }
-let etatClasses = "";
-function suivreClasse(c) { D.profil.classe = classeSaine(c); OFF = OFF?.niveau === c.niveau ? OFF : null; if (sauver()) annoncer("Classe enregistrée."); dessiner(); actualiser(); }
-const officiel = () => D.profil.classe && OFF?.niveau === D.profil.classe.niveau ? OFF : null;
-const offs = (a, b) => (officiel()?.creneaux || []).filter(x => x.jour >= a && x.jour <= b && concerne(x, D.profil.classe));
-const exos = () => (officiel()?.exercices || []).filter(x => concerne(x, D.profil.classe));
-const TYPES_OFF = { COURS: "Cours", "TD/TP": "TD/TP", EVALUATION: "Évaluation", EXAMEN: "Examen", RATTRAPAGE: "Rattrapage" }, TYPES_EXO = { SUPPORT: "Support de cours", EXERCICE: "Exercice", DEVOIR: "Devoir" };
-const lieuOff = x => x.salle ? x.salle + (x.lieu ? ", " + x.lieu : "") : "Salle à préciser";
-const motifOff = x => x.statut === "DEPROGRAMME" ? `Déprogrammé${x.motif && !/^Cours (annulé|déprogrammé)$/.test(x.motif) ? " : " + x.motif : ""}` : x.jour_initial ? `Déplacé, prévu au départ ${dateC(x.jour_initial)} à ${x.debut_initial}` : "";
-const ligneOff = (x, avecJour) => `<li>${rond(null)}<div class="corps"><b class="${x.statut === "DEPROGRAMME" ? "fait" : ""}">${esc(x.module)}</b><br><span class="petit-txt">${avecJour ? dateC(x.jour) + ", " : ""}${x.debut} à ${x.fin}, ${esc(lieuOff(x))}, ${esc(x.prof)}</span>${motifOff(x) ? `<br><span class="petit-txt">${esc(motifOff(x))}</span>` : ""}</div>${x.statut === "DEPROGRAMME" ? '<span class="puce err">Déprogrammé</span>' : x.jour_initial ? '<span class="puce att">Déplacé</span>' : x.type !== "COURS" ? `<span class="puce">${esc(TYPES_OFF[x.type] || x.type)}</span>` : ""}</li>`;
-const etatPlanning = () => !D.profil.classe ? "" : etatOff === "erreur" ? `<div class="avis"><div class="row"><span>${officiel() ? `Hors connexion : planning du ${new Date(OFF.le).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}. Il a pu changer depuis.` : "Planning de la classe indisponible : vérifier la connexion internet."}</span><button class="btn sec petit" data-a="actualiser">Réessayer</button></div></div>` : !officiel() ? '<div class="avis">Chargement du planning de la classe...</div>' : "";
+async function chargerClasses() {
+  if (CLASSES) return;
+  try { CLASSES = await rpc("etudiant_classes"); etatClasses = ""; } catch (_) { etatClasses = "erreur"; }
+  if ($("#f-classe")) majChoix(); else if ($("#ma-classe")) $("#ma-classe").textContent = nomClasse();
+}
+const officiel = () => CLASSE && OFF?.niveau === CLASSE.niveau ? OFF : null;
+const offs = (a, b) => (officiel()?.creneaux || []).filter(x => x.jour >= a && x.jour <= b && concerne(x, CLASSE));
+const exos = () => (officiel()?.exercices || []).filter(x => concerne(x, CLASSE));
+const nomClasse = () => [CLASSES?.find(x => x.id === CLASSE.niveau)?.code, CLASSE.groupe, CLASSE.filiere].filter(Boolean).join(", ") || "Ma classe";
+// ce qui a une date : devoirs et exercices à rendre, évaluations et examens programmés
+const echeances = () => [
+  ...exos().filter(x => x.echeance && x.type !== "SUPPORT").map(x => ({ id: x.id, jour: x.echeance, heure: "", type: TYPES_EXO[x.type] || x.type, titre: x.titre, module: x.module, details: x.consigne, lien: x.lien })),
+  ...offs("0000", "9999").filter(x => ["EVALUATION", "EXAMEN"].includes(x.type) && x.statut === "PREVU").map(x => ({ id: x.id, jour: x.jour, heure: x.debut, type: TYPES_OFF[x.type], titre: x.module, module: "", details: lieuOff(x), lien: "" })),
+].sort((a, b) => (a.jour + a.heure).localeCompare(b.jour + b.heure));
+
 // choix de la classe : niveau, puis groupe, puis filière, d'après ce qui est publié
-const choixClasse = () => `<form id="f-classe" class="actions-form" style="margin-top:12px"></form>`;
+const choixClasse = () => `<section class="panel" style="margin-bottom:16px"><h3>${CLASSE ? "Changer de classe" : "Choisir ma classe"}</h3><p>Pour voir son emploi du temps, les cours déprogrammés, les supports et les devoirs.</p><form id="f-classe" class="actions-form" style="margin-top:12px"></form></section>`;
 function majChoix(v) {
   const f = $("#f-classe"); if (!f) return;
   if (!CLASSES) { f.innerHTML = `<p class="vide">${etatClasses ? "Liste des classes indisponible : vérifier la connexion internet, puis recharger la page." : "Chargement des classes..."}</p>`; return; }
   if (!CLASSES.length) { f.innerHTML = '<p class="vide">Aucun emploi du temps publié pour le moment.</p>'; return; }
-  v ||= D.profil.classe || { niveau: "", groupe: "", filiere: "" };
+  v ||= CLASSE || { niveau: "", groupe: "", filiere: "" };
   const n = CLASSES.find(x => x.id === v.niveau), g = [...new Set((n?.classes || []).flatMap(x => atomes(x.groupe)))].sort(), gr = g.includes(v.groupe) ? v.groupe : "";
   const fi = [...new Set((n?.classes || []).filter(x => atomes(x.groupe).includes(gr)).flatMap(x => filieres(x.filieres)))].sort();
   const o = (a, b, c) => `<option value="${esc(a)}" ${a === c ? "selected" : ""}>${esc(b)}</option>`;
   f.innerHTML = `<label>Niveau<select name="niveau" required>${o("", "Choisir", v.niveau)}${CLASSES.map(x => o(x.id, `${x.code}, ${x.libelle}`, v.niveau)).join("")}</select></label>
     <label>Groupe<select name="groupe" required ${n ? "" : "disabled"}>${o("", "Choisir", gr)}${g.map(x => o(x, x, gr)).join("")}</select></label>
-    ${fi.length ? `<label>Filière<select name="filiere" required>${o("", "Choisir", v.filiere)}${fi.map(x => o(x, x, v.filiere)).join("")}</select></label>` : ""}<button class="btn">Suivre cette classe</button>`;
+    ${fi.length ? `<label>Filière<select name="filiere" required>${o("", "Choisir", v.filiere)}${fi.map(x => o(x, x, v.filiere)).join("")}</select></label>` : ""}<button class="btn">Voir cette classe</button>`;
   f.onchange = () => majChoix(Object.fromEntries(new FormData(f)));
 }
 function lienClasse() {                                                  // lien partagé par la programmation : #classe=n=...&g=...&f=...
   const m = location.hash.match(/^#classe=(.*)$/); if (!m) return;
   const q = new URLSearchParams(m[1]), c = classeSaine({ niveau: q.get("n"), groupe: q.get("g"), filiere: q.get("f") });
-  history.replaceState(null, "", "#calendrier"); if (!c) return annoncer("Ce lien de classe n'est pas valable.", { err: 1 });
-  D.profil.classe = c; sauver();
+  history.replaceState(null, "", "#calendrier"); if (!c) return annoncer("Ce lien de classe n'est pas valable.", 1);
+  CLASSE = c; choix = false; garder(CLE, c);
 }
-
-// ================================================================ calculs
-const trouve = (t, id) => D[t].find(x => x.id === id);
-const estVide = () => LISTES.every(t => t === "langages" || !D[t].length);
-const de = (t, m) => D[t].filter(x => x.matiere === m);
-const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
-function moyenne(m) { const l = de("notes", m).map(n => [n.note / n.sur * REGLAGES.sur, n.coef || 1]), c = l.reduce((a, x) => a + x[1], 0); return c ? l.reduce((a, x) => a + x[0] * x[1], 0) / c : null; }
-function moyenneGenerale() { const l = D.matieres.map(m => [moyenne(m.id), m.coef || 1]).filter(x => x[0] !== null), c = l.reduce((a, x) => a + x[1], 0); return c ? l.reduce((a, x) => a + x[0] * x[1], 0) / c : null; }
-// Cours placés entre deux dates incluses
-function occurrences(a, b, liste = D.seances) {
-  const r = [];
-  for (const x of liste) {
-    const fin = x.repet === "HEBDO" ? (x.au && x.au < b ? x.au : b) : (x.date < b ? x.date : b);
-    let j = x.date; if (x.repet === "HEBDO" && j < a) j = plus(j, Math.ceil(ecart(j, a) / 7) * 7);
-    for (; j <= fin; j = plus(j, 7)) if (j >= a) r.push({ x, j, annule: x.annulees.includes(j) });
-  }
-  return r.sort((p, q) => (p.j + p.x.debut).localeCompare(q.j + q.x.debut));
-}
-const chevauche = (p, q) => p.x.id !== q.x.id && p.j === q.j && !p.annule && !q.annule && p.x.debut < q.x.fin && q.x.debut < p.x.fin;
-function premierConflit(x) {
-  const b = plus(x.date > auj() ? x.date : auj(), 370), a = x.date, autres = occurrences(a, b, D.seances.filter(y => y.id !== x.id));
-  for (const o of occurrences(a, b, [x])) { const q = autres.find(y => chevauche(o, y)); if (q) return q; }
-}
-const triTaches = l => l.sort((a, b) => ((a.date || "9999") + (a.heure || "99")).localeCompare((b.date || "9999") + (b.heure || "99")));
-function quand(i) { const n = ecart(auj(), i); return n < 0 ? [`En retard de ${s(-n, "jour")}`, "err"] : n === 0 ? ["Aujourd'hui", "err"] : n === 1 ? ["Demain", "att"] : [`Dans ${n} jours`, n <= 3 ? "att" : ""]; }
 
 // ================================================================ morceaux d'écran
-const bAjout = (t, txt, pre = {}, cl = "btn") => `<button class="${cl}" data-a="ajout" data-t="${t}" data-pre="${esc(JSON.stringify(pre))}">${txt}</button>`;
-const ouvre = (t, x, html) => `<button class="ouvre" data-a="mod" data-t="${t}" data-id="${esc(x.id)}">${html}</button>`;
-const coche = (t, x, nom) => `<input type="checkbox" data-a="coche" data-t="${t}" data-id="${esc(x.id)}" aria-label="Terminé : ${esc(nom)}" ${x.fait ? "checked" : ""}>`;
-const rond = m => `<span class="rond" style="--c:${m ? m.couleur : "#5a6080"}"></span>`;
-const barre = (v, nom) => `<div class="barre" role="progressbar" aria-label="${esc(nom)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${v}"><i style="width:${v}%"></i></div>`;
-const lien = u => u ? ` <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Ouvrir le lien</a>` : "";
-function ligneTache(t) {
-  const m = trouve("matieres", t.matiere), q = t.date && !t.fait ? quand(t.date) : null;
-  return `<li>${coche("taches", t, t.titre)}<div class="corps">${ouvre("taches", t, `<b class="${t.fait ? "fait" : ""}">${esc(t.titre)}</b><br><span class="petit-txt">${esc(libelle("taches", "type", t.type))}${m ? ", " + esc(m.nom) : ""}${t.date ? ", " + dateC(t.date) : ""}${t.heure ? " à " + t.heure : ""}</span>`)}</div>${q ? `<span class="puce ${q[1]}">${q[0]}</span>` : ""}</li>`;
-}
-function ligneCours(o) {
-  const m = trouve("matieres", o.x.matiere);
-  return `<li>${rond(m)}<div class="corps"><b class="${o.annule ? "fait" : ""}">${esc(m.nom)}</b><br><span class="petit-txt">${o.x.debut} à ${o.x.fin}, ${esc(o.x.type)}${o.x.salle ? ", " + esc(o.x.salle) : ""}</span></div>${o.annule ? '<span class="puce err">Annulé</span>' : ""}</li>`;
-}
+const TYPES_OFF = { COURS: "Cours", "TD/TP": "TD/TP", EVALUATION: "Évaluation", EXAMEN: "Examen", RATTRAPAGE: "Rattrapage" }, TYPES_EXO = { SUPPORT: "Support de cours", EXERCICE: "Exercice", DEVOIR: "Devoir" };
+const lieuOff = x => x.salle ? x.salle + (x.lieu ? ", " + x.lieu : "") : "Salle à préciser";
+const motifOff = x => x.statut === "DEPROGRAMME" ? `Déprogrammé${x.motif && !/^Cours (annulé|déprogrammé)$/.test(x.motif) ? " : " + x.motif : ""}` : x.jour_initial ? `Déplacé, prévu au départ ${dateC(x.jour_initial)} à ${x.debut_initial}` : "";
+const rond = '<span class="rond"></span>';
+const lien = u => /^https?:\/\//i.test(u) ? `<div><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Ouvrir le lien</a></div>` : "";
+const ligneOff = (x, avecJour) => `<li>${rond}<div class="corps"><b class="${x.statut === "DEPROGRAMME" ? "fait" : ""}">${esc(x.module)}</b><br><span class="petit-txt">${avecJour ? dateC(x.jour) + ", " : ""}${x.debut} à ${x.fin}, ${esc(lieuOff(x))}, ${esc(x.prof)}</span>${motifOff(x) ? `<br><span class="petit-txt">${esc(motifOff(x))}</span>` : ""}</div>${x.statut === "DEPROGRAMME" ? '<span class="puce err">Déprogrammé</span>' : x.jour_initial ? '<span class="puce att">Déplacé</span>' : x.type !== "COURS" ? `<span class="puce">${esc(TYPES_OFF[x.type] || x.type)}</span>` : ""}</li>`;
+function quand(i) { const n = ecart(auj(), i); return n < 0 ? ["Date passée", ""] : n === 0 ? ["Aujourd'hui", "err"] : n === 1 ? ["Demain", "att"] : [`Dans ${n} jours`, n <= 3 ? "att" : ""]; }
+const ligneEcheance = (x, detail) => { const q = quand(x.jour); return `<li>${rond}<div class="corps"><b>${esc(x.titre)}</b><br><span class="petit-txt">${esc(x.type)}${x.module ? ", " + esc(x.module) : ""}, ${dateC(x.jour)}${x.heure ? " à " + x.heure : ""}</span>${detail ? `${x.details ? `<p style="white-space:pre-line">${esc(x.details)}</p>` : ""}${lien(x.lien)}` : ""}</div><span class="puce ${q[1]}">${q[0]}</span></li>`; };
+const etatPlanning = () => etatOff === "erreur" ? `<div class="avis"><div class="row"><span>${officiel() ? `Hors connexion : planning du ${new Date(OFF.le).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}. Il a pu changer depuis.` : "Planning de la classe indisponible : vérifier la connexion internet."}</span><button class="btn sec petit" data-a="actualiser">Réessayer</button></div></div>` : !officiel() ? '<div class="avis">Chargement du planning de la classe...</div>' : "";
+const bandeau = () => `<div class="row" style="margin-bottom:16px"><span class="puce" id="ma-classe">${esc(nomClasse())}</span><button class="btn sec petit" data-a="classe" aria-expanded="${choix}">${choix ? "Fermer" : "Changer de classe"}</button></div>${choix ? choixClasse() : ""}${etatPlanning()}`;
 
 // ================================================================ écrans
-let semRef = auj(), modeCal = "semaine", filtreT = "", filtreL = "", filtreS = "";
+let semRef = auj(), modeCal = "semaine";
 const V = {
   tableau() {
-    const h = auj(), jj = occurrences(h, h), now = new Date().toTimeString().slice(0, 5);
-    const oj = offs(h, h), chg = offs(h, plus(h, 14)).filter(x => x.statut === "DEPROGRAMME" || x.jour_initial);
-    const suivant = [...occurrences(h, plus(h, 30)).filter(o => !o.annule).map(o => ({ j: o.j, debut: o.x.debut, fin: o.x.fin, nom: trouve("matieres", o.x.matiere).nom })), ...offs(h, plus(h, 30)).filter(x => x.statut === "PREVU").map(x => ({ j: x.jour, debut: x.debut, fin: x.fin, nom: x.module }))].sort((a, b) => (a.j + a.debut).localeCompare(b.j + b.debut)).find(o => o.j > h || o.fin > now);
-    const ech = triTaches(D.taches.filter(t => !t.fait && t.date && t.date <= plus(h, REGLAGES.joursEcheances)));
-    const faits = D.chapitres.filter(c => c.fait).length, reussis = D.exercices.filter(e => e.statut === "REUSSI").length, mg = moyenneGenerale();
-    const avis = illisible ? `<div class="avis err">La sauvegarde de ce navigateur était illisible. Une copie est conservée ; importer le dernier fichier JSON exporté depuis Réglages.</div>`
-      : !estVide() && (!D.exporte || ecart(D.exporte, h) > REGLAGES.joursSauvegarde) ? `<div class="avis"><div class="row"><span>${D.exporte ? "Dernière sauvegarde : " + dateL(D.exporte) + "." : "Les données n'ont encore jamais été sauvegardées dans un fichier."}</span><button class="btn sec petit" data-a="exporter">Exporter maintenant</button></div></div>` : "";
-    if (estVide() && !D.profil.classe) return `${avis}<div class="panel"><h2>Bienvenue dans votre espace étudiant</h2><p>Choisissez votre classe pour voir son emploi du temps, les cours déprogrammés et les exercices.</p>${choixClasse()}</div>
-      <div class="panel" style="margin-top:16px"><h3>Votre suivi personnel</h3><p>Vous pouvez aussi noter vos matières, vos notes et vos devoirs.</p>
-      <p class="petit-txt">Ces notes restent dans ce navigateur, sur cet appareil. Rien n'est envoyé à l'école.</p>
-      <div class="row">${bAjout("matieres", "Ajouter une matière", {}, "btn sec")}<button class="btn sec" data-a="exemple">Essayer avec un exemple</button><button class="btn sec" data-a="importer">Importer une sauvegarde</button></div></div>`;
-    return `${avis}${etatPlanning()}<div class="tete"><h2>Bonjour${D.profil.nom ? " " + esc(D.profil.nom) : ""}, nous sommes ${dateL(h)}</h2>${bAjout("taches", "Ajouter une échéance")}</div>
+    const h = auj(), now = new Date().toTimeString().slice(0, 5), oj = offs(h, h), chg = offs(h, plus(h, 14)).filter(x => x.statut === "DEPROGRAMME" || x.jour_initial);
+    const suivant = offs(h, plus(h, 60)).find(x => x.statut === "PREVU" && (x.jour > h || x.fin > now)), ech = echeances().filter(x => x.jour >= h && x.jour <= plus(h, JOURS_ECHEANCES));
+    return `<div class="tete"><h2>Bonjour, nous sommes ${dateL(h)}</h2></div>
       ${chg.length ? `<section class="panel" style="margin-bottom:16px"><h3>Changements des 14 prochains jours</h3><ul class="liste">${chg.map(x => ligneOff(x, 1)).join("")}</ul></section>` : ""}
-      ${D.profil.classe ? "" : `<section class="panel" style="margin-bottom:16px"><h3>Choisir ma classe</h3><p>Pour voir l'emploi du temps officiel et les cours déprogrammés.</p>${choixClasse()}</section>`}
-      <div class="deux"><section class="panel"><h3>Cours du jour</h3>${jj.length || oj.length ? `<ul class="liste">${oj.map(x => ligneOff(x)).join("")}${jj.map(ligneCours).join("")}</ul>` : '<p class="vide">Aucun cours aujourd\'hui.</p>'}
-        ${suivant ? `<p class="petit-txt">Prochain cours : ${esc(suivant.nom)}, ${dateC(suivant.j)} à ${suivant.debut}.</p>` : ""}</section>
-      <section class="panel"><h3>Prochaines échéances</h3>${ech.length ? `<ul class="liste">${ech.map(ligneTache).join("")}</ul>` : `<p class="vide">Rien dans les ${REGLAGES.joursEcheances} prochains jours.</p>`}</section></div>
-      <section class="panel" style="margin-top:16px"><h3>Progression globale</h3><div class="bilan" style="margin-top:12px">
-        <div><b>${pct(faits, D.chapitres.length)} %</b> du programme${barre(pct(faits, D.chapitres.length), "Programme")}<span class="petit-txt">${faits} sur ${s(D.chapitres.length, "chapitre")}</span></div>
-        <div><b>${pct(reussis, D.exercices.length)} %</b> des exercices de code${barre(pct(reussis, D.exercices.length), "Exercices de code")}<span class="petit-txt">${reussis} réussi${reussis > 1 ? "s" : ""} sur ${D.exercices.length}</span></div>
-        <div><b>${mg === null ? "Pas encore de note" : nb(mg) + " / " + REGLAGES.sur}</b><br><span class="petit-txt">Moyenne générale, selon les coefficients saisis</span></div></div>
-        ${D.matieres.length ? `<ul class="liste">${D.matieres.map(m => { const c = de("chapitres", m.id), v = pct(c.filter(x => x.fait).length, c.length); return `<li>${rond(m)}<div class="corps">${esc(m.nom)}${barre(v, m.nom)}</div><span class="petit-txt">${c.length ? v + " %" : "Sans chapitre"}</span></li>`; }).join("")}</ul>` : ""}</section>`;
-  },
-  matieres() {
-    return `<div class="tete"><h2>Matières</h2>${bAjout("matieres", "Ajouter une matière")}</div>${D.matieres.length ? "" : '<p class="vide">Aucune matière. Ajoutez la première pour suivre ses chapitres et ses notes.</p>'}
-      <div class="deux">${D.matieres.map(m => {
-        const c = de("chapitres", m.id), n = de("notes", m.id), my = moyenne(m.id), v = pct(c.filter(x => x.fait).length, c.length), t = triTaches(de("taches", m.id).filter(x => !x.fait));
-        return `<section class="panel"><div class="row">${rond(m)}<h3>${esc(m.nom)}</h3><button class="btn sec petit pousse" data-a="mod" data-t="matieres" data-id="${esc(m.id)}" aria-label="Modifier ${esc(m.nom)}">Modifier</button></div>
-          <p class="petit-txt">${m.prof ? esc(m.prof) + ", " : ""}coefficient ${nb(m.coef || 1)}${my === null ? "" : `, moyenne <b>${nb(my)} / ${REGLAGES.sur}</b>`}</p>${m.notes ? `<p class="petit-txt">${esc(m.notes)}</p>` : ""}
-          ${c.length ? barre(v, "Avancement " + m.nom) : ""}<ul class="liste">${c.map(x => `<li>${coche("chapitres", x, x.titre)}<div class="corps">${ouvre("chapitres", x, `<span class="${x.fait ? "fait" : ""}">${esc(x.titre)}</span>`)}</div></li>`).join("")}
-          ${n.map(x => `<li><div class="corps">${ouvre("notes", x, `${esc(x.titre)} <span class="petit-txt">${x.date ? dateC(x.date) : ""}</span>`)}</div><span class="puce">${nb(x.note)} / ${nb(x.sur)}</span></li>`).join("")}${t.map(ligneTache).join("")}</ul>
-          <div class="row" style="margin-top:10px">${bAjout("chapitres", "Chapitre", { matiere: m.id }, "btn sec petit")}${bAjout("notes", "Note", { matiere: m.id }, "btn sec petit")}${bAjout("taches", "Devoir ou examen", { matiere: m.id }, "btn sec petit")}${bAjout("seances", "Cours", { matiere: m.id }, "btn sec petit")}</div></section>`;
-      }).join("")}</div>`;
+      <div class="deux"><section class="panel"><h3>Cours du jour</h3>${oj.length ? `<ul class="liste">${oj.map(x => ligneOff(x)).join("")}</ul>` : '<p class="vide">Aucun cours aujourd\'hui.</p>'}
+        ${suivant ? `<p class="petit-txt">Prochain cours : ${esc(suivant.module)}, ${dateC(suivant.jour)} à ${suivant.debut}.</p>` : ""}</section>
+      <section class="panel"><h3>Prochains devoirs et examens</h3>${ech.length ? `<ul class="liste">${ech.map(x => ligneEcheance(x)).join("")}</ul>` : `<p class="vide">Rien dans les ${JOURS_ECHEANCES} prochains jours.</p>`}</section></div>`;
   },
   calendrier() {
     const h = auj(), mois = modeCal === "mois", L = lundi(semRef), M1 = semRef.slice(0, 8) + "01";
     const a = mois ? lundi(M1) : L, dern = plus(plus(M1, 32).slice(0, 8) + "01", -1), b = mois ? plus(lundi(dern), 6) : plus(L, 6);
-    const of = offs(a, b), occ = occurrences(a, b), ech = triTaches(D.taches.filter(t => t.date >= a && t.date <= b));
-    let jours = Array.from({ length: ecart(a, b) + 1 }, (_, i) => plus(a, i));
-    // Licence et BTS : du lundi au samedi. Le dimanche s'affiche en Master ou s'il contient quelque chose.
-    if (!mois && !D.profil.niveau.startsWith("M") && !occ.some(o => o.j === b) && !ech.some(t => t.date === b) && !of.some(x => x.jour === b)) jours.pop();
-    const titre = mois ? fmt(M1, { month: "long", year: "numeric" }).replace(/^./, c => c.toUpperCase()) : `Du ${fmt(L, { day: "numeric", month: "long" })} au ${fmt(jours[jours.length - 1], { day: "numeric", month: "long", year: "numeric" })}`;
+    const of = offs(a, b), ech = echeances().filter(x => !x.heure && x.jour >= a && x.jour <= b);
+    const jours = Array.from({ length: ecart(a, b) + 1 }, (_, i) => plus(a, i));
+    // Le dimanche s'affiche si la classe a des cours ce jour-là (masters), ou si cette semaine contient quelque chose.
+    if (!mois && !offs("0000", "9999").some(x => jour(x.jour).getDay() === 0) && !ech.some(x => x.jour === b)) jours.pop();
+    const titre = mois ? fmt(M1, { month: "long", year: "numeric" }).replace(/^./, c => c.toUpperCase()) : `Du ${fmt(L, { day: "numeric", month: "long" })} au ${fmt(jours.at(-1), { day: "numeric", month: "long", year: "numeric" })}`;
     const corps = mois ? `<div class="mois">${["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."].map(x => `<span>${x}</span>`).join("")}${jours.map(j => {
-        const l = [...of.filter(x => x.jour === j).map(x => [null, (x.statut === "DEPROGRAMME" ? "Déprogrammé : " : x.debut + " ") + x.module]), ...occ.filter(o => o.j === j && !o.annule).map(o => [trouve("matieres", o.x.matiere), o.x.debut + " " + trouve("matieres", o.x.matiere).nom]), ...ech.filter(t => t.date === j).map(t => [trouve("matieres", t.matiere), libelle("taches", "type", t.type) + " : " + t.titre])];
-        return `<button class="case ${j === h ? "auj" : ""} ${j.slice(0, 7) !== M1.slice(0, 7) ? "hors" : ""}" data-a="jour" data-id="${j}" aria-label="${esc(dateL(j) + ", " + (l.length ? l.map(x => x[1]).join(", ") : "rien"))}"><b>${+j.slice(8)}</b>${l.slice(0, 3).map(x => `<span class="l">${rond(x[0])}${esc(x[1])}</span>`).join("")}${l.length > 3 ? `<span>+${l.length - 3}</span>` : ""}</button>`;
+        const l = [...of.filter(x => x.jour === j).map(x => (x.statut === "DEPROGRAMME" ? "Déprogrammé : " : x.debut + " ") + x.module), ...ech.filter(x => x.jour === j).map(x => x.type + " : " + x.titre)];
+        return `<button class="case ${j === h ? "auj" : ""} ${j.slice(0, 7) !== M1.slice(0, 7) ? "hors" : ""}" data-a="jour" data-id="${j}" aria-label="${esc(dateL(j) + ", " + (l.join(", ") || "rien"))}"><b>${+j.slice(8)}</b>${l.slice(0, 3).map(x => `<span class="l">${rond}${esc(x)}</span>`).join("")}${l.length > 3 ? `<span>+${l.length - 3}</span>` : ""}</button>`;
       }).join("")}</div>`
       : `<div class="semaine" style="--n:${jours.length}">${jours.map(j => {
-        const o = occ.filter(x => x.j === j), t = ech.filter(x => x.date === j), f = of.filter(x => x.jour === j);
-        return `<section class="jour ${j === h ? "auj" : ""} ${o.length + t.length + f.length ? "" : "libre"}"><h3>${dateC(j)}</h3>${f.map(x => `<div class="evt off"><span class="${x.statut === "DEPROGRAMME" ? "fait" : ""}">${x.debut} à ${x.fin}<br><b>${esc(x.module)}</b></span><br>${esc(x.prof)}<br>${esc(lieuOff(x))}${x.type !== "COURS" ? `<br><span class="puce">${esc(TYPES_OFF[x.type] || x.type)}</span>` : ""}${motifOff(x) ? `<br><span class="puce ${x.statut === "DEPROGRAMME" ? "err" : "att"}" style="white-space:normal;border-radius:8px">${esc(motifOff(x))}</span>` : ""}</div>`).join("")}${o.map(p => {
-          const m = trouve("matieres", p.x.matiere), k = o.some(q => chevauche(p, q));
-          return `<button class="evt ${p.annule ? "annule" : ""} ${k ? "conflit" : ""}" data-a="mod" data-t="seances" data-id="${esc(p.x.id)}" data-jour="${j}">${p.x.debut} à ${p.x.fin}<br>${rond(m)}<b>${esc(m.nom)}</b><br>${esc(p.x.type)}${p.x.salle ? ", " + esc(p.x.salle) : ""}${p.annule ? " (annulé)" : ""}${k ? '<br><span class="puce err">Chevauchement</span>' : ""}</button>`;
-        }).join("")}${t.map(x => `<button class="evt ech" data-a="mod" data-t="taches" data-id="${esc(x.id)}">${rond(trouve("matieres", x.matiere))}<b class="${x.fait ? "fait" : ""}">${esc(libelle("taches", "type", x.type))}</b>${x.heure ? " à " + x.heure : ""}<br>${esc(x.titre)}</button>`).join("")}</section>`;
+        const t = ech.filter(x => x.jour === j), f = of.filter(x => x.jour === j);
+        return `<section class="jour ${j === h ? "auj" : ""} ${t.length + f.length ? "" : "libre"}"><h3>${dateC(j)}</h3>${f.map(x => `<div class="evt off"><span class="${x.statut === "DEPROGRAMME" ? "fait" : ""}">${x.debut} à ${x.fin}<br><b>${esc(x.module)}</b></span><br>${esc(x.prof)}<br>${esc(lieuOff(x))}${x.type !== "COURS" ? `<br><span class="puce">${esc(TYPES_OFF[x.type] || x.type)}</span>` : ""}${motifOff(x) ? `<br><span class="puce ${x.statut === "DEPROGRAMME" ? "err" : "att"}" style="white-space:normal;border-radius:8px">${esc(motifOff(x))}</span>` : ""}</div>`).join("")}${t.map(x => `<div class="evt off ech"><b>${esc(x.type)} à rendre</b><br>${esc(x.titre)}<br>${esc(x.module)}</div>`).join("")}</section>`;
       }).join("")}</div>`;
     const hors = officiel() && (b < OFF.du || a > OFF.au);
-    return `${etatPlanning()}${D.profil.classe ? "" : `<section class="panel" style="margin-bottom:16px"><h3>Choisir ma classe</h3>${choixClasse()}</section>`}${hors ? '<div class="avis">Le planning de la classe est chargé pour le mois passé et les deux mois à venir.</div>' : ""}<div class="tete"><h2>${titre}</h2><button class="btn sec" data-a="mode" data-id="semaine" aria-pressed="${!mois}">Semaine</button><button class="btn sec" data-a="mode" data-id="mois" aria-pressed="${mois}">Mois</button>${bAjout("seances", "Ajouter un cours personnel", mois ? {} : { date: h >= a && h <= b ? h : a })}</div>
+    return `${hors ? '<div class="avis">Le planning de la classe est chargé pour le mois passé et les deux mois à venir.</div>' : ""}<div class="tete"><h2>${titre}</h2><button class="btn sec" data-a="mode" data-id="semaine" aria-pressed="${!mois}">Semaine</button><button class="btn sec" data-a="mode" data-id="mois" aria-pressed="${mois}">Mois</button></div>
       <div class="row" style="margin-bottom:12px"><button class="btn sec petit" data-a="nav" data-id="-1">Précédent</button><button class="btn sec petit" data-a="nav" data-id="0">Aujourd'hui</button><button class="btn sec petit" data-a="nav" data-id="1">Suivant</button></div>${corps}`;
   },
-  echeances() {
-    const l = triTaches(D.taches.filter(t => !filtreT || t.type === filtreT)), h = auj(), f = l.filter(t => t.fait);
-    const g = [["En retard", l.filter(t => !t.fait && t.date && t.date < h)], ["Dans les 7 jours", l.filter(t => !t.fait && t.date >= h && t.date <= plus(h, 7))], ["Plus tard", l.filter(t => !t.fait && t.date > plus(h, 7))], ["Sans date", l.filter(t => !t.fait && !t.date)]].filter(x => x[1].length);
-    return `<div class="tete"><h2>À faire et dates importantes</h2><select class="filtre" data-f="T" aria-label="Type d'échéance"><option value="">Tous les types</option>${M.taches.champs[1].o().map(o => `<option value="${o[0]}" ${filtreT === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>
-      <button class="btn sec" data-a="agenda">Envoyer vers mon agenda</button>${bAjout("taches", "Ajouter une échéance")}</div>
-      <p class="petit-txt">« Envoyer vers mon agenda » crée un fichier à ouvrir sur le téléphone : il rappelle chaque échéance la veille, même quand cette page est fermée.</p>
-      ${g.length ? `<div class="deux">${g.map(x => `<section class="panel"><h3>${x[0]}</h3><ul class="liste">${x[1].map(ligneTache).join("")}</ul></section>`).join("")}</div>` : '<p class="vide">Rien à faire pour le moment.</p>'}
-      ${f.length ? `<details class="panel bloc"><summary>${s(f.length, "élément")} terminé${f.length > 1 ? "s" : ""}</summary><ul class="liste">${f.reverse().map(ligneTache).join("")}</ul></details>` : ""}`;
-  },
-  code() {
-    const nomL = id => trouve("langages", id)?.nom || "Sans langage", ex = D.exercices.filter(e => (!filtreL || e.langage === filtreL) && (!filtreS || e.statut === filtreS)), etat = M.exercices.champs[2].o();
-    return `<div class="tete"><h2>Apprentissage du code</h2>${bAjout("exercices", "Ajouter un exercice")}</div>
-      <section class="panel"><div class="row"><h3>Exercices</h3><select class="filtre pousse" data-f="L" aria-label="Langage"><option value="">Tous les langages</option>${langs().map(o => `<option value="${esc(o[0])}" ${filtreL === o[0] ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select>
-        <select class="filtre" data-f="S" aria-label="Résultat"><option value="">Tous les résultats</option>${etat.map(o => `<option value="${o[0]}" ${filtreS === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select></div>
-        ${ex.length ? `<ul class="liste">${ex.map(e => `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:200px">${ouvre("exercices", e, `<b>${esc(e.titre)}</b> <span class="petit-txt">${esc(nomL(e.langage))}</span>`)}${lien(e.lien)}</div><span class="puce ${e.statut === "REUSSI" ? "ok" : e.statut === "A_REPRENDRE" ? "att" : ""}">${libelle("exercices", "statut", e.statut)}</span>
-          ${e.statut !== "REUSSI" ? `<button class="btn sec petit" data-a="statut" data-id="${esc(e.id)}" data-v="REUSSI" aria-label="Réussi : ${esc(e.titre)}">Réussi</button>` : ""}${e.statut !== "A_REPRENDRE" ? `<button class="btn sec petit" data-a="statut" data-id="${esc(e.id)}" data-v="A_REPRENDRE" aria-label="À reprendre : ${esc(e.titre)}">À reprendre</button>` : ""}</li>`).join("")}</ul>` : `<p class="vide">${D.exercices.length ? "Aucun exercice ne correspond à ces filtres." : "Aucun exercice noté."}</p>`}</section>
-      <div class="deux" style="margin-top:16px"><section class="panel"><div class="row"><h3>Projets en cours</h3><span class="pousse"></span>${bAjout("projets", "Ajouter un projet", {}, "btn sec petit")}</div>${D.projets.length ? `<ul class="liste">${D.projets.map(p => `<li><div class="corps">${ouvre("projets", p, `<b>${esc(p.nom)}</b> <span class="petit-txt">${esc(nomL(p.langage))}</span>`)}${barre(p.avancement || 0, p.nom)}<span class="petit-txt">${p.avancement || 0} %${p.suite ? ". Prochaine étape : " + esc(p.suite) : ""}</span>${lien(p.lien)}</div></li>`).join("")}</ul>` : '<p class="vide">Aucun projet.</p>'}</section>
-      <section class="panel"><div class="row"><h3>Langages étudiés</h3><span class="pousse"></span>${bAjout("langages", "Ajouter un langage", {}, "btn sec petit")}</div><ul class="liste">${D.langages.map(l => { const e = D.exercices.filter(x => x.langage === l.id), r = e.filter(x => x.statut === "REUSSI").length; return `<li><div class="corps">${ouvre("langages", l, `<b>${esc(l.nom)}</b> <span class="petit-txt">${esc(l.niveau)}</span>`)}</div><span class="petit-txt">${e.length ? `${r} réussi${r > 1 ? "s" : ""} sur ${e.length}` : "Aucun exercice"}</span></li>`; }).join("")}</ul></section>
-      <section class="panel"><div class="row"><h3>Ressources utiles</h3><span class="pousse"></span>${bAjout("ressources", "Ajouter une ressource", {}, "btn sec petit")}</div>${D.ressources.length ? `<ul class="liste">${D.ressources.map(r => `<li><div class="corps">${ouvre("ressources", r, `<b>${esc(r.titre)}</b> <span class="petit-txt">${esc(nomL(r.langage))}</span>`)}<span class="petit-txt">${esc(r.avis)}</span>${lien(r.lien)}</div></li>`).join("")}</ul>` : '<p class="vide">Aucune ressource.</p>'}</section></div>`;
-  },
   cours() {
-    const l = exos(), c = D.profil.classe, m = [...new Set([...offs("0000", "9999").map(x => x.module), ...l.map(x => x.module)])].sort();
-    if (!c) return `<div class="tete"><h2>Cours et exercices</h2></div><section class="panel"><h3>Choisir ma classe</h3><p>Les cours, supports et exercices de la classe s'afficheront ici.</p>${choixClasse()}</section>`;
-    const h = auj();
-    return `${etatPlanning()}<div class="tete"><h2>Cours et exercices</h2></div>${officiel() && !m.length ? '<p class="vide">Aucun cours publié pour cette classe.</p>' : ""}
-      <div class="deux">${m.map(n => { const o = offs("0000", "9999").filter(x => x.module === n), p = o.find(x => x.jour >= h && x.statut === "PREVU"), e = l.filter(x => x.module === n);
+    const h = auj(), l = exos(), tous = offs("0000", "9999"), m = [...new Set([...tous, ...l].map(x => x.module))].sort();
+    return `<div class="tete"><h2>Cours et supports</h2></div>${officiel() && !m.length ? '<p class="vide">Aucun cours publié pour cette classe.</p>' : ""}
+      <div class="deux">${m.map(n => { const o = tous.filter(x => x.module === n), p = o.find(x => x.jour >= h && x.statut === "PREVU"), e = l.filter(x => x.module === n);
         return `<section class="panel"><h3>${esc(n)}</h3><p class="petit-txt">${o[0] ? esc(o.at(-1).prof) + ". " : ""}${p ? `Prochain cours : ${dateC(p.jour)} à ${p.debut}, ${esc(lieuOff(p))}.` : "Aucun cours à venir."}</p>
-        ${e.length ? `<ul class="liste">${e.map(x => `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:200px"><b>${esc(x.titre)}</b><br><span class="petit-txt">${esc(TYPES_EXO[x.type] || x.type)}${x.echeance ? ", à rendre " + dateC(x.echeance) : ""}</span>${x.consigne ? `<p style="white-space:pre-line">${esc(x.consigne)}</p>` : ""}${/^https?:\/\//i.test(x.lien) ? `<div>${lien(x.lien)}</div>` : ""}</div>
-          ${x.type === "SUPPORT" ? "" : trouve("taches", "exo-" + x.id) ? '<span class="puce ok">Dans ma liste</span>' : `<button class="btn sec petit" data-a="prendre" data-id="${esc(x.id)}" aria-label="Ajouter à ma liste : ${esc(x.titre)}">Ajouter à ma liste</button>`}</li>`).join("")}</ul>` : '<p class="vide">Aucun exercice ni support.</p>'}</section>`; }).join("")}</div>`;
+        ${e.length ? `<ul class="liste">${e.map(x => `<li><div class="corps"><b>${esc(x.titre)}</b><br><span class="petit-txt">${esc(TYPES_EXO[x.type] || x.type)}${x.echeance ? ", à rendre " + dateC(x.echeance) : ""}</span>${x.consigne ? `<p style="white-space:pre-line">${esc(x.consigne)}</p>` : ""}${lien(x.lien)}</div></li>`).join("")}</ul>` : '<p class="vide">Aucun support ni exercice.</p>'}</section>`; }).join("")}</div>`;
   },
-  reglages() {
-    const p = D.profil;
-    return `<div class="tete"><h2>Réglages et sauvegarde</h2></div><div class="deux"><section class="panel"><h3>Ma classe</h3>${choixClasse()}${D.profil.classe ? '<p><button class="btn sec petit" data-a="oublier">Ne plus suivre de classe</button></p>' : ""}</section><form class="panel" id="f-profil"><h3>Mon profil</h3><div style="display:grid;gap:12px;margin:12px 0"><label>Prénom ou nom<input name="nom" value="${esc(p.nom)}" maxlength="80" autocomplete="name"></label>
-        <label>Niveau<select name="niveau">${REGLAGES.niveaux.map(n => `<option ${n === p.niveau ? "selected" : ""}>${n}</option>`).join("")}</select></label><label>Filière<input name="filiere" value="${esc(p.filiere)}" maxlength="80"></label></div><button class="btn">Enregistrer</button></form>
-      <section class="panel"><h3>Sauvegarde</h3><p>Les données restent dans ce navigateur. Effacer l'historique du navigateur ou changer de téléphone les fait perdre : exportez un fichier régulièrement.</p><p class="petit-txt">${D.exporte ? "Dernier export : " + dateL(D.exporte) + "." : "Aucun export pour le moment."}</p>
-        <div class="row"><button class="btn" data-a="exporter">Exporter en JSON</button><button class="btn sec" data-a="importer">Importer un JSON</button></div></section>
-      <section class="panel"><h3>Tout effacer</h3><p>Supprime toutes les données de cet espace sur cet appareil. Les comptes et tableaux de l'école ne sont pas concernés.</p><button class="btn del" data-a="effacer">Effacer mes données</button></section></div>`;
+  devoirs() {
+    const h = auj(), l = echeances(), av = l.filter(x => x.jour >= h), ap = l.filter(x => x.jour < h).reverse();
+    const g = [["Dans les 7 jours", av.filter(x => x.jour <= plus(h, 7))], ["Plus tard", av.filter(x => x.jour > plus(h, 7))]].filter(x => x[1].length);
+    return `<div class="tete"><h2>Devoirs et examens</h2>${av.length ? '<button class="btn sec" data-a="agenda">Envoyer vers mon agenda</button>' : ""}</div>
+      ${av.length ? "<p class=\"petit-txt\">« Envoyer vers mon agenda » crée un fichier à ouvrir sur le téléphone : il rappelle chaque date la veille, même quand cette page est fermée.</p>" : ""}
+      ${g.length ? `<div class="deux">${g.map(x => `<section class="panel"><h3>${x[0]}</h3><ul class="liste">${x[1].map(y => ligneEcheance(y, 1)).join("")}</ul></section>`).join("")}</div>` : officiel() ? '<p class="vide">Aucun devoir ni examen annoncé pour le moment.</p>' : ""}
+      ${ap.length ? `<details class="panel bloc"><summary>${ap.length > 1 ? `${ap.length} dates passées` : "1 date passée"}</summary><ul class="liste">${ap.map(y => ligneEcheance(y, 1)).join("")}</ul></details>` : ""}`;
   },
 };
-const MENU = { tableau: "Tableau de bord", matieres: "Mes matières", calendrier: "Mon planning", cours: "Cours et exercices", echeances: "À faire", code: "Code", reglages: "Réglages" };
+const MENU = { tableau: "Accueil", calendrier: "Mon planning", cours: "Cours et supports", devoirs: "Devoirs et examens" };
 const page = () => Object.hasOwn(MENU, location.hash.slice(1)) ? location.hash.slice(1) : "tableau";
 function dessiner(entree) {
-  const p = page(), v = $("#vue"), f = document.activeElement?.dataset || {}, memo = f.a || f.f ? { ...f } : null, ouvert = !entree && v.querySelector("details")?.open;
-  if (entree) { $("#menu").innerHTML = Object.entries(MENU).map(([k, n]) => `<a href="#${k}" ${k === p ? 'aria-current="page"' : ""}>${n}</a>`).join(""); const c = $("#menu [aria-current]"); $("#menu").scrollLeft = c.offsetLeft - 40; }
-  v.innerHTML = V[p]();
-  if ($("#f-classe")) { majChoix(); chargerClasses(); }
+  const p = page(), v = $("#vue"), f = document.activeElement?.dataset || {}, memo = f.a ? { ...f } : null, ouvert = !entree && v.querySelector("details")?.open;
+  if (entree) { $("#menu").innerHTML = Object.entries(MENU).map(([k, n]) => `<a href="#${k}" ${k === p ? 'aria-current="page"' : ""}>${n}</a>`).join(""); $("#menu").scrollLeft = $("#menu [aria-current]").offsetLeft - 40; }
+  v.innerHTML = CLASSE ? bandeau() + V[p]() : `<div class="tete"><h2>Bienvenue dans votre espace étudiant</h2></div>${choixClasse()}`;
+  majChoix(); if (entree || $("#f-classe")) chargerClasses();
   if (ouvert && v.querySelector("details")) v.querySelector("details").open = true;
   v.classList.remove("entre"); if (entree) { void v.offsetWidth; v.classList.add("entre"); }
-  if (memo && !entree) [...v.querySelectorAll("[data-a],[data-f]")].find(e => ["a", "f", "t", "id", "v", "jour", "pre"].every(k => e.dataset[k] === memo[k]))?.focus({ preventScroll: true });   // garde la place du clavier
+  if (memo && !entree) [...v.querySelectorAll("[data-a]")].find(e => e.dataset.a === memo.a && e.dataset.id === memo.id)?.focus({ preventScroll: true });   // garde la place du clavier
+}
+let minuterie;
+function annoncer(t, err) { const a = $("#annonce"); a.firstElementChild.textContent = t; a.classList.toggle("err", !!err); a.classList.add("on"); clearTimeout(minuterie); minuterie = setTimeout(() => a.classList.remove("on"), err ? 9000 : 4000); }
+
+// Agenda .ics : le téléphone se charge du rappel, même quand la page est fermée
+function agenda() {
+  const x = v => v.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n"), c = i => i.replace(/-/g, "");
+  const lig = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ENSUP//Espace etudiant//FR"], tampon = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
+  for (const t of echeances().filter(e => e.jour >= auj())) lig.push("BEGIN:VEVENT", "UID:" + t.id + "@espace-etudiant", "DTSTAMP:" + tampon,
+    ...(t.heure ? [`DTSTART:${c(t.jour)}T${t.heure.replace(":", "")}00`, "DURATION:PT1H"] : [`DTSTART;VALUE=DATE:${c(t.jour)}`]),
+    "SUMMARY:" + x(t.type + " : " + t.titre + (t.module ? ` (${t.module})` : "")), ...(t.details ? ["DESCRIPTION:" + x(t.details)] : []),
+    "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Rappel", "TRIGGER:-P1D", "END:VALARM", "END:VEVENT");
+  lig.push("END:VCALENDAR");
+  const a = document.createElement("a"), texte = lig.map(v => [...v].reduce((r, k) => { r.at(-1).length > 35 ? r.push(k) : r[r.length - 1] += k; return r; }, [""]).join("\r\n ")).join("\r\n") + "\r\n";
+  a.href = URL.createObjectURL(new Blob([texte], { type: "text/calendar" })); a.download = "devoirs-ensup.ics"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  annoncer("Fichier agenda téléchargé : l'ouvrir pour l'ajouter au calendrier.");
 }
 
-// ================================================================ message bref, avec retour en arrière
-let minuterie, retour = null;
-function annoncer(t, o = {}) {
-  const a = $("#annonce"); a.firstElementChild.textContent = t; retour = o.retour || null; a.lastElementChild.hidden = !retour; a.classList.toggle("err", !!o.err); a.classList.add("on");
-  clearTimeout(minuterie); minuterie = setTimeout(() => a.classList.remove("on"), retour || o.err ? 9000 : 4000);
-}
-$("#annonce button").onclick = () => { if (retour) { D = normaliser(JSON.parse(retour)).d; if (sauver()) annoncer("Retour à l'état précédent."); dessiner(); } };
-
-// ================================================================ formulaire unique (ajout, modification, suppression)
-let F = null;
-function formulaire(t, id, pre = {}, j) {
-  const x = id ? trouve(t, id) : null; if (id && !x) return;
-  if (M[t].champs.some(f => f.ref === "matieres" && f.req) && !D.matieres.length) { annoncer("Ajoutez d'abord une matière."); t = "matieres"; pre = {}; }
-  F = { t, id, j };
-  $("#dlg-titre").textContent = x ? "Modifier " + M[t].un : "Ajouter " + M[t].un; $("#dlg-err").textContent = "";
-  $("#champs").innerHTML = M[t].champs.map(f => {
-    const v = x ? x[f.c] : pre[f.c] ?? defaut(f), at = `name="${f.c}" ${f.req ? "required" : ""}`;
-    const ch = f.o ? `<select ${at}>${f.vide ? `<option value="">${f.vide}</option>` : ""}${f.o().map(o => `<option value="${esc(o[0])}" ${o[0] === v ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select>`
-      : f.t === "textarea" ? `<textarea ${at} rows="3">${esc(v)}</textarea>`
-      : `<input ${at} type="${f.t || "text"}" value="${esc(v)}" ${f.t === "number" ? `step="any" inputmode="decimal" ${f.min !== undefined ? `min="${f.min}"` : ""} ${f.max !== undefined ? `max="${f.max}"` : ""}` : ""} ${f.t === "url" ? 'placeholder="https://"' : ""}>`;
-    return `<label class="${f.large || f.t === "textarea" ? "large" : ""}" data-c="${f.c}">${f.l}${ch}</label>`;
-  }).join("");
-  $("#dlg-suppr").hidden = !x;
-  const b = $("#dlg-annule"); b.hidden = !(x && t === "seances" && j); if (!b.hidden) b.textContent = x.annulees.includes(j) ? `Rétablir le cours du ${fmt(j, { day: "numeric", month: "long" })}` : `Annulé le ${fmt(j, { day: "numeric", month: "long" })}`;
-  conditions(); $("#dlg").showModal(); if (!x) $("#champs input, #champs select").focus();
-}
-const lireForm = () => Object.fromEntries(new FormData($("#dlg-form")));
-function conditions() { const v = lireForm(); M[F.t].champs.filter(f => f.si).forEach(f => $(`#champs [data-c="${f.c}"]`).hidden = !f.si(v)); }
-$("#dlg-form").oninput = conditions;
-$("#dlg-non").onclick = () => $("#dlg").close();
-$("#dlg-form").onsubmit = e => {
-  e.preventDefault();
-  const brut = lireForm(), x = {}, { t, id } = F;
-  for (const f of M[t].champs) {
-    x[f.c] = f.si && !f.si(brut) ? "" : valeur(f, brut[f.c]);
-    if (x[f.c] === "" && (f.req || String(brut[f.c]).trim() && !(f.si && !f.si(brut)))) { $("#dlg-err").textContent = f.t === "url" ? "Le lien doit commencer par http:// ou https://." : `Vérifier le champ « ${f.l} ».`; $(`#champs [name="${f.c}"]`).focus(); return; }
-  }
-  const pb = M[t].v?.(x); if (pb) { $("#dlg-err").textContent = pb; return; }
-  if (id) Object.assign(trouve(t, id), x);
-  else D[t].push({ id: nid(), ...x, ...(t === "seances" ? { annulees: [] } : t === "chapitres" || t === "taches" ? { fait: false } : {}) });
-  $("#dlg").close(); const ok = sauver(), k = t === "seances" && premierConflit(id ? trouve(t, id) : D.seances.at(-1)); dessiner();
-  if (!ok) return;
-  if (k) annoncer(`Enregistré, mais ce cours chevauche ${trouve("matieres", k.x.matiere).nom} le ${dateL(k.j)} (${k.x.debut} à ${k.x.fin}).`, { err: 1 });
-  else annoncer("Enregistré.");
-};
-$("#dlg-suppr").onclick = () => {
-  const { t, id } = F, avant = JSON.stringify(D); let lies = 0;
-  D[t] = D[t].filter(x => x.id !== id);
-  for (const u of LISTES) for (const f of M[u].champs.filter(f => f.ref === t)) {   // ce qui dépend de la ligne supprimée
-    if (f.req) { const n = D[u].length; D[u] = D[u].filter(x => x[f.c] !== id); lies += n - D[u].length; } else D[u].forEach(x => { if (x[f.c] === id) x[f.c] = ""; });
-  }
-  if (filtreL === id) filtreL = "";
-  $("#dlg").close(); if (sauver()) annoncer("Supprimé" + (lies ? `, avec ${s(lies, "élément")} lié${lies > 1 ? "s" : ""} (chapitres, notes, cours).` : "."), { retour: avant }); dessiner();
-};
-$("#dlg-annule").onclick = () => { const x = trouve("seances", F.id), i = x.annulees.indexOf(F.j); i < 0 ? x.annulees.push(F.j) : x.annulees.splice(i, 1); $("#dlg").close(); if (sauver()) annoncer(i < 0 ? "Cours marqué annulé ce jour-là." : "Cours rétabli."); dessiner(); };
-
-// ================================================================ actions
+// ================================================================ actions : changer ce qui est affiché, jamais les données de l'école
 const A = {
-  actualiser: () => { etatOff = ""; actualiser(); dessiner(); },
-  prendre: d => { const x = exos().find(e => e.id === d.id); if (!x) return; D.taches.push({ id: "exo-" + x.id, titre: `${x.titre} (${x.module})`, type: x.echeance ? "DEVOIR" : "TACHE", matiere: "", date: x.echeance || "", heure: "", details: x.consigne, fait: false }); if (sauver()) annoncer("Ajouté à ma liste « À faire »."); dessiner(); },
-  oublier: () => { D.profil.classe = null; OFF = null; try { localStorage.removeItem(CACHE); } catch (_) {} if (sauver()) annoncer("Classe retirée."); dessiner(); },
-  ajout: d => formulaire(d.t, null, JSON.parse(d.pre)), mod: d => formulaire(d.t, d.id, {}, d.jour),
-  statut: d => { trouve("exercices", d.id).statut = d.v; sauver(); dessiner(); },
+  agenda, actualiser: () => { etatOff = ""; actualiser(); dessiner(); }, classe: () => { choix = !choix; dessiner(); },
   mode: d => { modeCal = d.id; dessiner(); }, jour: d => { semRef = d.id; modeCal = "semaine"; dessiner(); },
   nav: d => { const n = +d.id; semRef = !n ? auj() : modeCal === "mois" ? plus(semRef.slice(0, 8) + "01", n > 0 ? 32 : -1).slice(0, 8) + "01" : plus(semRef, 7 * n); dessiner(); },
-  exporter, agenda, importer: () => $("#fichier").click(),
-  effacer: () => { if (!confirm("Effacer toutes vos données sur cet appareil ? Exportez-les d'abord si vous voulez les garder.")) return; const avant = JSON.stringify(D); D = vierge(); OFF = null; try { localStorage.removeItem(CACHE); } catch (_) {} if (sauver()) annoncer("Données effacées.", { retour: avant }); dessiner(); },
-  exemple: () => {
-    const h = auj(), L = lundi(h), [a, b] = [nid(), nid()], js = D.langages[1]?.id || "";
-    D.matieres.push({ id: a, nom: "Comptabilité générale (exemple)", prof: "", coef: 3, couleur: REGLAGES.couleurs[0], notes: "" }, { id: b, nom: "Algorithmique (exemple)", prof: "", coef: 2, couleur: REGLAGES.couleurs[1], notes: "" });
-    ["Le bilan", "Le compte de résultat", "Les écritures courantes"].forEach((titre, i) => D.chapitres.push({ id: nid(), titre, matiere: a, resume: "", fait: i < 1 }));
-    ["Variables et conditions", "Les boucles"].forEach((titre, i) => D.chapitres.push({ id: nid(), titre, matiere: b, resume: "", fait: i < 1 }));
-    D.notes.push({ id: nid(), titre: "Devoir 1", matiere: a, date: L, note: 14, sur: 20, coef: 1 });
-    [[a, 0], [b, 2]].forEach(([matiere, n]) => D.seances.push({ id: nid(), matiere, type: REGLAGES.typesSeance[0], date: plus(L, n), repet: "HEBDO", debut: "08:00", fin: "11:00", salle: "Salle 1", au: "", annulees: [] }));
-    D.taches.push({ id: nid(), titre: "Exercices 1 à 3", type: "DEVOIR", matiere: a, date: plus(h, 2), heure: "", details: "", fait: false }, { id: nid(), titre: "Examen de fin de module", type: "EXAMEN", matiere: b, date: plus(h, 9), heure: "09:00", details: "", fait: false });
-    D.exercices.push({ id: nid(), titre: "Table de multiplication", langage: js, statut: "A_REPRENDRE", lien: "", code: "" });
-    if (sauver()) annoncer("Exemple chargé. Réglages, « Effacer mes données » pour repartir de zéro."); dessiner();
-  },
 };
-document.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b && b.dataset.a !== "coche") A[b.dataset.a](b.dataset); });
-document.addEventListener("change", e => {
-  const d = e.target.dataset;
-  if (d.a === "coche") { trouve(d.t, d.id).fait = e.target.checked; sauver(); dessiner(); }
-  if (d.f === "T") filtreT = e.target.value; if (d.f === "L") filtreL = e.target.value; if (d.f === "S") filtreS = e.target.value; if (d.f) dessiner();
-});
+document.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) A[b.dataset.a](b.dataset); });
 document.addEventListener("submit", e => {
-  const v = Object.fromEntries(new FormData(e.target));
-  if (e.target.id === "f-profil") { e.preventDefault(); D.profil = { ...D.profil, nom: v.nom.trim(), niveau: v.niveau, filiere: v.filiere.trim() }; if (sauver()) annoncer("Profil enregistré."); }
-  if (e.target.id === "f-classe") { e.preventDefault(); if (v.niveau) suivreClasse({ niveau: v.niveau, groupe: v.groupe || "", filiere: v.filiere || "" }); }
+  e.preventDefault(); const c = classeSaine(Object.fromEntries(new FormData(e.target))); if (!c) return;
+  CLASSE = c; choix = false; garder(CLE, c); dessiner(); actualiser();
 });
-$("#fichier").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) importer(f); };
-addEventListener("hashchange", () => { const c = location.hash.startsWith("#classe="); if (c) lienClasse(); dessiner(true); scrollTo(0, 0); if (c) actualiser(); });
+addEventListener("hashchange", () => { const c = location.hash.startsWith("#classe="); if (c) lienClasse(); choix = false; dessiner(true); scrollTo(0, 0); if (c) actualiser(); });
 addEventListener("online", () => actualiser());
 document.addEventListener("visibilitychange", () => { if (!document.hidden && OFF && Date.now() - new Date(OFF.le) > 6e5) actualiser(); });   // retour sur la page après 10 minutes
-addEventListener("storage", e => { if (e.key === REGLAGES.cle) { $("#dlg").close(); charger(); dessiner(); } });   // la page est ouverte dans deux onglets
-charger(); lienClasse();
-try { const o = JSON.parse(localStorage.getItem(CACHE)); if (o && Array.isArray(o.creneaux) && Array.isArray(o.exercices)) OFF = o; } catch (_) {}
-dessiner(true); actualiser();
+CLASSE = classeSaine(lire(CLE)) || classeSaine(lire("ensup-etudiant-v1")?.profil?.classe);   // la seconde clé vient de la version d'avant le 23/12/2026
+{ const o = lire(CACHE); if (o && Array.isArray(o.creneaux) && Array.isArray(o.exercices)) OFF = o; }
+lienClasse(); dessiner(true); actualiser();
 </script>
 </body>
 </html>
