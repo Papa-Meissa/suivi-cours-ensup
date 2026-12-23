@@ -36,6 +36,8 @@ function lignesCumul({ aff, seances, creneaux, au, fin, weekend }) {
 }
 // en retard : fin probable après la fin des cours fixée (la date peut être corrigée à la main)
 const cuTard = (d, l) => !!(d.fin && l.fin && l.fin > d.fin);
+// couleurs des modèles ENSUP : rouge = pas commencé, bleu = module de 30 H, noir = module de 20 H
+const cuCouleur = l => !l.commence ? "FF0000" : l.volume >= 30 ? "0070C0" : "";
 // remarques et dates corrigées à la main : gardées quand on recalcule
 function garderManuel(lignes, avant) {
   for (const l of lignes) { const v = (avant || []).find(x => x.aff === l.aff); if (!v) continue; for (const k of ["rattrapage", "fin"]) if (v.manuel?.[k]) { l[k] = v[k]; l.manuel[k] = true; } }
@@ -63,10 +65,10 @@ function resumeCumul(d) {
 function vueCumul(d, modif, action) {
   const l = d.lignes.map((x, i) => [x, i]).sort(([a], [b]) => cuTard(d, b) - cuTard(d, a) || a.commence - b.commence);
   return `<table class="cumul"><thead><tr><th>Module</th><th>Professeur</th><th>Filières</th><th>Cumul</th><th>Rattrapage</th><th>Fin probable</th>${action ? "<th></th>" : ""}</tr></thead><tbody>${l.map(([x, i]) => {
-    const t = cuTard(d, x), c = t ? "#0070c0" : x.commence ? "" : "#c00000";
-    return `<tr><td style="${c ? `color:${c};` : ""}font-weight:600">${esc(x.module)}</td><td>${esc(x.prof)}</td><td>${esc(x.filieres || "Toutes")}</td><td style="white-space:nowrap">${x.commence ? cuNb(x.cumul) + " H" : "Pas commencé"}<br><small>sur ${cuNb(x.volume)} H</small></td>
+    const t = cuTard(d, x), c = cuCouleur(x);
+    return `<tr><td style="${c ? `color:#${c === "FF0000" ? "c00000" : c};` : ""}font-weight:600">${esc(x.module)}</td><td>${esc(x.prof)}</td><td>${esc(x.filieres || "Toutes")}</td><td style="white-space:nowrap">${x.commence ? cuNb(x.cumul) + " H" : "Pas commencé"}<br><small>sur ${cuNb(x.volume)} H</small></td>
       <td>${modif ? `<input data-cu="rattrapage" data-i="${i}" maxlength="120" value="${esc(x.rattrapage)}" aria-label="Rattrapage, ${esc(x.module)}" style="min-width:150px">` : esc(x.rattrapage)}</td>
-      <td style="white-space:nowrap">${modif ? `<input type="date" data-cu="fin" data-i="${i}" value="${esc(x.fin)}" aria-label="Fin probable, ${esc(x.module)}">` : cuDate(x.fin)}${t ? `<br><small style="color:#0070c0">Après la fin des cours</small>` : ""}${x.estimee && !x.manuel?.fin ? "<br><small>Estimée, à raison d'une séance par semaine</small>" : ""}</td>${action ? `<td>${action(x, t)}</td>` : ""}</tr>`;
+      <td style="white-space:nowrap">${modif ? `<input type="date" data-cu="fin" data-i="${i}" value="${esc(x.fin)}" aria-label="Fin probable, ${esc(x.module)}">` : cuDate(x.fin)}${t ? `<br><small style="color:#b42420;font-weight:600">Après la fin des cours</small>` : ""}${x.estimee && !x.manuel?.fin ? "<br><small>Estimée, à raison d'une séance par semaine</small>" : ""}</td>${action ? `<td>${action(x, t)}</td>` : ""}</tr>`;
   }).join("")}</tbody></table>`;
 }
 const cuLu = c => [["direction", c.lu_direction_le], ["programmation", c.lu_programmation_le]].map(([q, l]) => l ? `Lu par la ${q} le ${new Date(l).toLocaleDateString("fr-FR")}` : `Pas encore lu par la ${q}`).join(". ") + ".";
@@ -86,13 +88,13 @@ function documentCumul(d, du, au, logo) {
     new X.Table({ columnWidths: W, width: { size: W.reduce((a, x) => a + x), type: X.WidthType.DXA }, indent: { size: -108, type: X.WidthType.DXA }, layout: X.TableLayoutType.FIXED, rows: [
       new X.TableRow({ tableHeader: true, cantSplit: true, children: ["MODULES", "PROFS", "CUMUL", "Rattrapage", "FIN PROBABLE"].map((x, i) => cel(P(T(x, i === 4 ? 10 : 11, { bold: true }), { alignment: C, keepNext: true }), i, { shading: { fill: "BFBFBF", type: X.ShadingType.CLEAR } })) }),
       ...t.lignes.map((l, k) => {
-        const c = cuTard(d, l) ? { color: "0070C0" } : l.commence ? {} : { color: "FF0000" }, o = { keepNext: k < t.lignes.length - 1 }, m = { alignment: C, ...o };
+        const c = cuCouleur(l) ? { color: cuCouleur(l) } : {}, o = { keepNext: k < t.lignes.length - 1 }, m = { alignment: C, ...o };
         return new X.TableRow({ cantSplit: true, height: { value: 381, rule: X.HeightRule.ATLEAST }, children: [
           cel(P(T(l.module, 12, { font: "Times New Roman", bold: true, ...c }), o), 0), cel(P(T(l.prof, 11, c), o), 1), cel(P(T(l.commence ? cuNb(l.cumul) + "H" : "", 14, c), m), 2),
-          cel(P(T(l.rattrapage, 10, { bold: true }), m), 3), cel(P(T(l.fin ? l.fin.slice(2).split("-").reverse().join(" / ") : "", 11), m), 4)] });
+          cel(P(T(l.rattrapage, 10, { bold: true }), m), 3), cel(P(T(l.fin ? l.fin.slice(2).split("-").reverse().join(" / ") : "", 11, cuTard(d, l) ? { bold: true } : {}), m), 4)] });
       })] }),
   ]);
-  const note = [d.fin && d.lignes.some(l => cuTard(d, l)) && T("Bleu : fin probable après la fin des cours fixée.  ", 9, { color: "0070C0" }), d.lignes.some(l => !l.commence) && T("Rouge : module pas encore commencé.", 9, { color: "FF0000" })].filter(Boolean);
+  const note = [d.lignes.some(l => cuCouleur(l) === "0070C0") && T("Bleu : module de 30 H.  ", 9, { color: "0070C0" }), d.lignes.some(l => !l.commence) && T("Rouge : module pas encore commencé.  ", 9, { color: "FF0000" }), d.lignes.some(l => cuTard(d, l)) && T("Date en gras : après la fin des cours fixée.", 9, { bold: true })].filter(Boolean);
   return new X.Document({
     creator: "ENSUP Afrique, suivi des cours", title: nomCumul(d, du, au).replace(".docx", ""), styles: { default: { document: { run: { font: "Calibri", size: 22 } } } },
     sections: [{
