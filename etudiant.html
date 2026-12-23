@@ -36,7 +36,7 @@ async function rpc(f, corps) {
 }
 async function actualiser() {
   const c = CLASSE; if (!c || etatOff === "charge") return;
-  etatOff = "charge"; const du = plus(auj(), -35), au = plus(auj(), 60);
+  etatOff = "charge"; const du = plus(auj(), -35), au = plus(auj(), 65);
   try {
     const r = await rpc("etudiant_planning", { p_niveau: c.niveau, p_du: du, p_au: au });
     if (CLASSE?.niveau !== c.niveau) { etatOff = ""; return actualiser(); }   // classe changée pendant l'attente
@@ -47,27 +47,33 @@ async function actualiser() {
 async function chargerClasses() {
   if (CLASSES) return;
   try { CLASSES = await rpc("etudiant_classes"); etatClasses = ""; } catch (_) { etatClasses = "erreur"; }
-  if ($("#f-classe")) majChoix(); else if ($("#ma-classe")) $("#ma-classe").textContent = nomClasse();
+  if ($("#f-classe")) majChoix(); else if (CLASSE) dessiner();
 }
 const officiel = () => CLASSE && OFF?.niveau === CLASSE.niveau ? OFF : null;
 const offs = (a, b) => (officiel()?.creneaux || []).filter(x => x.jour >= a && x.jour <= b && concerne(x, CLASSE));
 const exos = () => (officiel()?.exercices || []).filter(x => concerne(x, CLASSE));
 const nomClasse = () => [CLASSES?.find(x => x.id === CLASSE.niveau)?.code, CLASSE.groupe, CLASSE.filiere].filter(Boolean).join(", ") || "Ma classe";
+// filières du niveau, tous semestres confondus : le choix reste bon quand le semestre change
+const filieresNiveau = n => [...new Set((n?.filieres || (n?.classes || []).map(x => x.filieres)).flatMap(filieres))].sort();
+const groupesNiveau = n => [...new Set((n?.classes || []).flatMap(x => atomes(x.groupe)))].sort();
+function aPreciser() {                                                   // classe retenue devenue incomplète : lien sans filière, vague remplacée par un groupe
+  const n = CLASSES?.find(x => x.id === CLASSE.niveau); if (!n) return "";
+  return !groupesNiveau(n).includes(CLASSE.groupe) ? "Votre groupe a changé ou n'est pas précisé." : filieresNiveau(n).length && !filieresNiveau(n).includes(CLASSE.filiere) ? "Précisez votre filière pour ne voir que vos cours." : "";
+}
 // ce qui a une date : devoirs et exercices à rendre, évaluations et examens programmés
 const echeances = () => [
   ...exos().filter(x => x.echeance && x.type !== "SUPPORT").map(x => ({ id: x.id, jour: x.echeance, heure: "", type: TYPES_EXO[x.type] || x.type, titre: x.titre, module: x.module, details: x.consigne, lien: x.lien })),
-  ...offs("0000", "9999").filter(x => ["EVALUATION", "EXAMEN"].includes(x.type) && x.statut === "PREVU").map(x => ({ id: x.id, jour: x.jour, heure: x.debut, type: TYPES_OFF[x.type], titre: x.module, module: "", details: lieuOff(x), lien: "" })),
+  ...offs("0000", "9999").filter(x => EXAMENS.includes(x.type) && x.statut === "PREVU").map(x => ({ id: x.id, jour: x.jour, heure: x.debut, type: TYPES_OFF[x.type], titre: x.module, module: "", details: lieuOff(x), lien: "" })),
 ].sort((a, b) => (a.jour + a.heure).localeCompare(b.jour + b.heure));
 
 // choix de la classe : niveau, puis groupe, puis filière, d'après ce qui est publié
-const choixClasse = () => `<section class="panel" style="margin-bottom:16px"><h3>${CLASSE ? "Changer de classe" : "Choisir ma classe"}</h3><p>Pour voir son emploi du temps, les cours déprogrammés, les supports et les devoirs.</p><form id="f-classe" class="actions-form" style="margin-top:12px"></form></section>`;
+const choixClasse = () => `<section class="panel" style="margin-bottom:16px"><h3>${CLASSE ? "Changer de classe" : "Choisir ma classe"}</h3><p>Pour voir son emploi du temps, les cours déprogrammés, les exercices, les devoirs et les examens.</p><form id="f-classe" class="actions-form" style="margin-top:12px"></form></section>`;
 function majChoix(v) {
   const f = $("#f-classe"); if (!f) return;
   if (!CLASSES) { f.innerHTML = `<p class="vide">${etatClasses ? "Liste des classes indisponible : vérifier la connexion internet, puis recharger la page." : "Chargement des classes..."}</p>`; return; }
-  if (!CLASSES.length) { f.innerHTML = '<p class="vide">Aucun emploi du temps publié pour le moment.</p>'; return; }
+  if (!CLASSES.length) { f.innerHTML = '<p class="vide">Aucune classe enregistrée pour le moment.</p>'; return; }
   v ||= CLASSE || { niveau: "", groupe: "", filiere: "" };
-  const n = CLASSES.find(x => x.id === v.niveau), g = [...new Set((n?.classes || []).flatMap(x => atomes(x.groupe)))].sort(), gr = g.includes(v.groupe) ? v.groupe : "";
-  const fi = [...new Set((n?.classes || []).filter(x => atomes(x.groupe).includes(gr)).flatMap(x => filieres(x.filieres)))].sort();
+  const n = CLASSES.find(x => x.id === v.niveau), g = groupesNiveau(n), gr = g.includes(v.groupe) ? v.groupe : g.length === 1 ? g[0] : "", fi = filieresNiveau(n);
   const o = (a, b, c) => `<option value="${esc(a)}" ${a === c ? "selected" : ""}>${esc(b)}</option>`;
   f.innerHTML = `<label>Niveau<select name="niveau" required>${o("", "Choisir", v.niveau)}${CLASSES.map(x => o(x.id, `${x.code}, ${x.libelle}`, v.niveau)).join("")}</select></label>
     <label>Groupe<select name="groupe" required ${n ? "" : "disabled"}>${o("", "Choisir", gr)}${g.map(x => o(x, x, gr)).join("")}</select></label>
@@ -86,18 +92,22 @@ const TYPES_OFF = { COURS: "Cours", "TD/TP": "TD/TP", EVALUATION: "Évaluation",
 const lieuOff = x => x.salle ? x.salle + (x.lieu ? ", " + x.lieu : "") : "Salle à préciser";
 const motifOff = x => x.statut === "DEPROGRAMME" ? `Déprogrammé${x.motif && !/^Cours (annulé|déprogrammé)$/.test(x.motif) ? " : " + x.motif : ""}` : x.jour_initial ? `Déplacé, prévu au départ ${dateC(x.jour_initial)} à ${x.debut_initial}` : "";
 const rond = '<span class="rond"></span>';
+const EXAMENS = ["EVALUATION", "EXAMEN"], change = x => x.statut === "DEPROGRAMME" || x.jour_initial;
+const panneau = (t, l, vide) => `<section class="panel"><h3>${t}</h3>${l.length ? `<ul class="liste">${l.join("")}</ul>` : `<p class="vide">${vide}</p>`}</section>`;
+const passes = l => l.length ? `<details class="panel bloc"><summary>Dates passées (${l.length})</summary><ul class="liste">${l.join("")}</ul></details>` : "";
 const lien = u => /^https?:\/\//i.test(u) ? `<div><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Ouvrir le lien</a></div>` : "";
 const ligneOff = (x, avecJour) => `<li>${rond}<div class="corps"><b class="${x.statut === "DEPROGRAMME" ? "fait" : ""}">${esc(x.module)}</b><br><span class="petit-txt">${avecJour ? dateC(x.jour) + ", " : ""}${x.debut} à ${x.fin}, ${esc(lieuOff(x))}, ${esc(x.prof)}</span>${motifOff(x) ? `<br><span class="petit-txt">${esc(motifOff(x))}</span>` : ""}</div>${x.statut === "DEPROGRAMME" ? '<span class="puce err">Déprogrammé</span>' : x.jour_initial ? '<span class="puce att">Déplacé</span>' : x.type !== "COURS" ? `<span class="puce">${esc(TYPES_OFF[x.type] || x.type)}</span>` : ""}</li>`;
 function quand(i) { const n = ecart(auj(), i); return n < 0 ? ["Date passée", ""] : n === 0 ? ["Aujourd'hui", "err"] : n === 1 ? ["Demain", "att"] : [`Dans ${n} jours`, n <= 3 ? "att" : ""]; }
-const ligneEcheance = (x, detail) => { const q = quand(x.jour); return `<li>${rond}<div class="corps"><b>${esc(x.titre)}</b><br><span class="petit-txt">${esc(x.type)}${x.module ? ", " + esc(x.module) : ""}, ${dateC(x.jour)}${x.heure ? " à " + x.heure : ""}</span>${detail ? `${x.details ? `<p style="white-space:pre-line">${esc(x.details)}</p>` : ""}${lien(x.lien)}` : ""}</div><span class="puce ${q[1]}">${q[0]}</span></li>`; };
+const ligneExo = (x, avecModule) => `<li><div class="corps"><b>${esc(x.titre)}</b><br><span class="petit-txt">${avecModule ? esc(x.module) : esc(TYPES_EXO[x.type] || x.type)}${x.echeance ? ", à rendre " + dateC(x.echeance) : ""}</span>${x.consigne ? `<p style="white-space:pre-line">${esc(x.consigne)}</p>` : ""}${lien(x.lien)}</div>${avecModule && x.echeance ? `<span class="puce ${quand(x.echeance)[1]}">${quand(x.echeance)[0]}</span>` : ""}</li>`;
+const ligneEcheance = x => { const q = quand(x.jour); return `<li>${rond}<div class="corps"><b>${esc(x.titre)}</b><br><span class="petit-txt">${esc(x.type)}${x.module ? ", " + esc(x.module) : ""}, ${dateC(x.jour)}${x.heure ? " à " + x.heure : ""}</span></div><span class="puce ${q[1]}">${q[0]}</span></li>`; };
 const etatPlanning = () => etatOff === "erreur" ? `<div class="avis"><div class="row"><span>${officiel() ? `Hors connexion : planning du ${new Date(OFF.le).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}. Il a pu changer depuis.` : "Planning de la classe indisponible : vérifier la connexion internet."}</span><button class="btn sec petit" data-a="actualiser">Réessayer</button></div></div>` : !officiel() ? '<div class="avis">Chargement du planning de la classe...</div>' : "";
-const bandeau = () => `<div class="row" style="margin-bottom:16px"><span class="puce" id="ma-classe">${esc(nomClasse())}</span><button class="btn sec petit" data-a="classe" aria-expanded="${choix}">${choix ? "Fermer" : "Changer de classe"}</button></div>${choix ? choixClasse() : ""}${etatPlanning()}`;
+const bandeau = () => `<div class="row" style="margin-bottom:16px"><span class="puce" id="ma-classe">${esc(nomClasse())}</span><button class="btn sec petit" data-a="classe" aria-expanded="${choix}">${choix ? "Fermer" : "Changer de classe"}</button></div>${choix ? choixClasse() : aPreciser() ? `<div class="avis"><div class="row"><span>${aPreciser()}</span><button class="btn sec petit" data-a="classe">Choisir</button></div></div>` : ""}${etatPlanning()}${officiel() && !offs("0000", "9999").length ? `<div class="avis">L'emploi du temps de cette classe n'est pas encore publié. Il s'affichera ici dès sa publication.</div>` : ""}`;
 
 // ================================================================ écrans
 let semRef = auj(), modeCal = "semaine";
 const V = {
   tableau() {
-    const h = auj(), now = new Date().toTimeString().slice(0, 5), oj = offs(h, h), chg = offs(h, plus(h, 14)).filter(x => x.statut === "DEPROGRAMME" || x.jour_initial);
+    const h = auj(), now = new Date().toTimeString().slice(0, 5), oj = offs(h, h), chg = offs(h, plus(h, 14)).filter(change);
     const suivant = offs(h, plus(h, 60)).find(x => x.statut === "PREVU" && (x.jour > h || x.fin > now)), ech = echeances().filter(x => x.jour >= h && x.jour <= plus(h, JOURS_ECHEANCES));
     return `<div class="tete"><h2>Bonjour, nous sommes ${dateL(h)}</h2></div>
       ${chg.length ? `<section class="panel" style="margin-bottom:16px"><h3>Changements des 14 prochains jours</h3><ul class="liste">${chg.map(x => ligneOff(x, 1)).join("")}</ul></section>` : ""}
@@ -125,23 +135,37 @@ const V = {
     return `${hors ? '<div class="avis">Le planning de la classe est chargé pour le mois passé et les deux mois à venir.</div>' : ""}<div class="tete"><h2>${titre}</h2><button class="btn sec" data-a="mode" data-id="semaine" aria-pressed="${!mois}">Semaine</button><button class="btn sec" data-a="mode" data-id="mois" aria-pressed="${mois}">Mois</button></div>
       <div class="row" style="margin-bottom:12px"><button class="btn sec petit" data-a="nav" data-id="-1">Précédent</button><button class="btn sec petit" data-a="nav" data-id="0">Aujourd'hui</button><button class="btn sec petit" data-a="nav" data-id="1">Suivant</button></div>${corps}`;
   },
+  changements() {
+    const h = auj(), l = offs("0000", "9999"), c = l.filter(change);
+    return `<div class="tete"><h2>Déprogrammations et changements</h2></div>
+      <div class="deux">${panneau("Cours déprogrammés", c.filter(x => x.jour >= h && x.statut === "DEPROGRAMME").map(x => ligneOff(x, 1)), "Aucun cours déprogrammé à venir.")}
+      ${panneau("Cours déplacés", c.filter(x => x.jour >= h && x.statut !== "DEPROGRAMME").map(x => ligneOff(x, 1)), "Aucun cours déplacé.")}
+      ${panneau("Rattrapages prévus", l.filter(x => x.jour >= h && x.type === "RATTRAPAGE" && !change(x)).map(x => ligneOff(x, 1)), "Aucun rattrapage prévu.")}</div>
+      ${passes(c.filter(x => x.jour < h).reverse().map(x => ligneOff(x, 1)))}`;
+  },
   cours() {
     const h = auj(), l = exos(), tous = offs("0000", "9999"), m = [...new Set([...tous, ...l].map(x => x.module))].sort();
-    return `<div class="tete"><h2>Cours et supports</h2></div>${officiel() && !m.length ? '<p class="vide">Aucun cours publié pour cette classe.</p>' : ""}
-      <div class="deux">${m.map(n => { const o = tous.filter(x => x.module === n), p = o.find(x => x.jour >= h && x.statut === "PREVU"), e = l.filter(x => x.module === n);
-        return `<section class="panel"><h3>${esc(n)}</h3><p class="petit-txt">${o[0] ? esc(o.at(-1).prof) + ". " : ""}${p ? `Prochain cours : ${dateC(p.jour)} à ${p.debut}, ${esc(lieuOff(p))}.` : "Aucun cours à venir."}</p>
-        ${e.length ? `<ul class="liste">${e.map(x => `<li><div class="corps"><b>${esc(x.titre)}</b><br><span class="petit-txt">${esc(TYPES_EXO[x.type] || x.type)}${x.echeance ? ", à rendre " + dateC(x.echeance) : ""}</span>${x.consigne ? `<p style="white-space:pre-line">${esc(x.consigne)}</p>` : ""}${lien(x.lien)}</div></li>`).join("")}</ul>` : '<p class="vide">Aucun support ni exercice.</p>'}</section>`; }).join("")}</div>`;
+    return `<div class="tete"><h2>Informations des cours</h2></div>
+      <div class="deux">${m.map(n => { const o = tous.filter(x => x.module === n), av = o.filter(x => x.jour >= h && x.statut === "PREVU"), e = l.filter(x => x.module === n);
+        return `<section class="panel"><h3>${esc(n)}</h3>${o[0] ? `<p class="petit-txt">Professeur : ${esc(o.at(-1).prof)}</p>` : ""}
+        ${av.length ? `<p class="petit-txt">Prochaines séances :<br>${av.slice(0, 3).map(x => `${dateC(x.jour)}, ${x.debut} à ${x.fin}, ${esc(lieuOff(x))}`).join("<br>")}</p>` : '<p class="petit-txt">Aucune séance à venir.</p>'}
+        ${e.length ? `<ul class="liste">${e.map(x => ligneExo(x)).join("")}</ul>` : '<p class="vide">Aucun support ni exercice.</p>'}</section>`; }).join("")}</div>`;
   },
-  devoirs() {
-    const h = auj(), l = echeances(), av = l.filter(x => x.jour >= h), ap = l.filter(x => x.jour < h).reverse();
-    const g = [["Dans les 7 jours", av.filter(x => x.jour <= plus(h, 7))], ["Plus tard", av.filter(x => x.jour > plus(h, 7))]].filter(x => x[1].length);
-    return `<div class="tete"><h2>Devoirs et examens</h2>${av.length ? '<button class="btn sec" data-a="agenda">Envoyer vers mon agenda</button>' : ""}</div>
-      ${av.length ? "<p class=\"petit-txt\">« Envoyer vers mon agenda » crée un fichier à ouvrir sur le téléphone : il rappelle chaque date la veille, même quand cette page est fermée.</p>" : ""}
-      ${g.length ? `<div class="deux">${g.map(x => `<section class="panel"><h3>${x[0]}</h3><ul class="liste">${x[1].map(y => ligneEcheance(y, 1)).join("")}</ul></section>`).join("")}</div>` : officiel() ? '<p class="vide">Aucun devoir ni examen annoncé pour le moment.</p>' : ""}
-      ${ap.length ? `<details class="panel bloc"><summary>${ap.length > 1 ? `${ap.length} dates passées` : "1 date passée"}</summary><ul class="liste">${ap.map(y => ligneEcheance(y, 1)).join("")}</ul></details>` : ""}`;
+  exercices() {
+    const h = auj(), l = exos().sort((a, b) => (a.echeance || "9999").localeCompare(b.echeance || "9999")), de = t => l.filter(x => x.type === t && !(x.echeance && x.echeance < h)).map(x => ligneExo(x, 1));
+    return `<div class="tete"><h2>Exercices et devoirs</h2>${l.some(x => x.echeance >= h) ? AGENDA : ""}</div>
+      <div class="deux">${panneau("Devoirs à rendre", de("DEVOIR"), "Aucun devoir à rendre.")}${panneau("Exercices publiés", de("EXERCICE"), "Aucun exercice publié.")}</div>
+      ${passes(l.filter(x => x.type !== "SUPPORT" && x.echeance && x.echeance < h).reverse().map(x => ligneExo(x, 1)))}`;
+  },
+  examens() {
+    const h = auj(), l = offs("0000", "9999").filter(x => EXAMENS.includes(x.type)), de = t => l.filter(x => x.type === t && x.jour >= h).map(x => ligneOff(x, 1));
+    return `<div class="tete"><h2>Examens et évaluations</h2>${l.some(x => x.jour >= h && x.statut === "PREVU") ? AGENDA : ""}</div>
+      <div class="deux">${panneau("Examens", de("EXAMEN"), "Aucun examen programmé dans les deux mois à venir.")}${panneau("Évaluations", de("EVALUATION"), "Aucune évaluation programmée dans les deux mois à venir.")}</div>
+      ${passes(l.filter(x => x.jour < h).reverse().map(x => ligneOff(x, 1)))}`;
   },
 };
-const MENU = { tableau: "Accueil", calendrier: "Mon planning", cours: "Cours et supports", devoirs: "Devoirs et examens" };
+const AGENDA = '<button class="btn sec" data-a="agenda" title="Crée un fichier à ouvrir sur le téléphone, avec un rappel la veille">Envoyer vers mon agenda</button>';
+const MENU = { tableau: "Accueil", calendrier: "Mon planning", changements: "Déprogrammations", cours: "Cours", exercices: "Exercices et devoirs", examens: "Examens" };
 const page = () => Object.hasOwn(MENU, location.hash.slice(1)) ? location.hash.slice(1) : "tableau";
 function dessiner(entree) {
   const p = page(), v = $("#vue"), f = document.activeElement?.dataset || {}, memo = f.a ? { ...f } : null, ouvert = !entree && v.querySelector("details")?.open;
