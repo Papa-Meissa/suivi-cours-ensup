@@ -424,30 +424,45 @@ function joursSansCours(t) {
   return r;
 }
 const semAuto = () => duSemestre().find(x => x.id === E.semestre), modulesAuto = () => duNiveau().filter(a => a.semestre_id === E.semestre);
+// cours communs dont les filières n'ont pas le même volume normal : une case par filière plus courte pour lui faire suivre toutes les heures
+const nomFil = a => a.filieres || "Toutes les filières", volSeul = a => +(a.volume_seul ?? a.volume);
+function volumesMixtes(L) {
+  const g = new Map(); for (const a of L) if (!a.aDefinir) { const k = [a.groupe_id, a.module_id, a.prof_id, a.heures_seance, a.du, a.au].join("|"); g.has(k) ? g.get(k).push(a) : g.set(k, [a]); }
+  return [...g.values()].filter(l => new Set(l.map(volSeul)).size > 1).map(l => { const max = Math.max(...l.map(volSeul)); return { max, longs: l.filter(a => volSeul(a) === max), courts: l.filter(a => volSeul(a) < max) }; });
+}
 function fenetreAuto() {
   const se = semAuto(); if (!se?.date_debut || !se.date_fin) return annoncer("Choisir d'abord le début et la fin de la période, puis « Enregistrer la période ».", true);
   if (se.date_fin <= auj()) return annoncer("Cette période est terminée. Changer sa date de fin avant de programmer.", true);
   const L = modulesAuto(), P = new Set(L.filter(a => !a.aDefinir).map(a => a.prof_id)), sans = [...P].filter(p => !R.D[p]).length, dejaAuto = E.cren.filter(c => c.auto && !c.publie && c.jour > auj()).length, sd = typeSem() === "SAM-DIM";
-  F = { sorte: "auto", plan: null };
+  const X = volumesMixtes(L); F = { sorte: "auto", plan: null };
   $("#champs").innerHTML = `<div class="large"><p style="margin:0"><b>${esc(R.N[E.niveau].code)}, ${esc(se.nom)}</b> : ${s(L.length, "module")}, toutes les classes. Seules les heures qui restent à programmer sont placées. Les cours déjà saisis à la main ou publiés ne bougent pas.</p>
       <p class="petit-txt">${sd ? "Samedi et dimanche, de 8 h à 20 h" : "Du lundi au samedi, de 8 h à 17 h"}. 2 séances par jour au plus pour une classe. Salles du campus de ${VILLES[E.campus]}.</p>
       ${sans ? `<p class="petit-txt">${s(sans, "professeur")} sur ${P.size} sans disponibilités : leurs cours seront placés « à confirmer ». <a href="#disponibilites" onclick="$('#dlg').close()">Voir les disponibilités</a></p>` : ""}</div>`
     + champ("du", "Programmer à partir du", `<input type="date" name="du" required min="${plus(auj(), 1)}" max="${se.date_fin}" value="${[se.date_debut, plus(auj(), 1)].sort().at(-1)}">`) + champ("fin", "Jusqu'au", `<input type="date" value="${se.date_fin}" disabled>`)
     + champ("conges", "Jours sans cours (facultatif)", `<input name="conges" value="${esc(localStorage.getItem(CLE_CONGES))}" placeholder="10/03/2027, 01/04/2027 au 05/04/2027">`, 1)
     + '<label class="chk large"><input type="checkbox" name="reunir" checked>Réunir les filières d\'un même groupe qui ont le même module avec le même professeur (une seule salle, un seul horaire). Si une filière a plus d\'heures, elle termine seule.</label>'
+    + (X.length ? `<fieldset class="large" style="border:1px solid var(--trait);border-radius:8px;padding:4px 12px 10px;max-height:300px;overflow:auto"><legend><b>Cours communs avec des volumes différents</b></legend>
+      <p class="petit-txt" style="margin:4px 0">Sans cocher, une filière garde son volume : elle suit les premières heures, puis les autres terminent sans elle. Cocher celles qui suivent toutes les heures.</p>${X.map(({ longs: [a], longs, courts, max }) => `<p style="margin:10px 0 2px"><b>${esc(a.module)}</b>, ${esc(a.groupe)}, ${esc(a.prof)}<br>${esc(longs.map(nomFil).join(" ; "))} : ${nb(max)} H</p>${courts.map(b => `<label class="chk"><input type="checkbox" name="long_${b.id}" ${b.volume_seul != null ? "checked" : ""}>${esc(nomFil(b))} : ${nb(max)} H au lieu de ${nb(volSeul(b))} H</label>`).join("")}`).join("")}</fieldset>` : "")
     + (dejaAuto ? `<label class="chk large"><input type="checkbox" name="refaire" checked>Recalculer les ${s(dejaAuto, "séance")} déjà placées automatiquement et jamais modifiées</label>` : "") + '<div id="bilan-auto" class="large" role="status"></div>';
   $("#dlg-oui").hidden = false; $("#dlg-deprog").hidden = $("#dlg-suppr").hidden = true; ouvrirDlg("Programmation automatique"); $("#dlg-oui").textContent = "Calculer";
 }
 // premier clic : calcul et bilan ; second clic : enregistrement en brouillon
 async function programmer() {
   if (F.plan) {
+    if (F.plan.communs.length + F.plan.seuls.length) verif(await sb.rpc("ajuster_volumes", { p_semestre: E.semestre, p_communs: F.plan.communs, p_seuls: F.plan.seuls }));
     const n = verif(await sb.rpc("programmer_auto", { p_semestre: E.semestre, p_refaire: F.plan.refaire, p_lignes: F.plan.lignes }));
-    $("#dlg").close(); annoncer(`${s(n, "séance")} en brouillon. Cliquer sur un cours pour l'ajuster, puis publier.`); return dessiner();
+    await referentiel(); $("#dlg").close(); annoncer(`${s(n, "séance")} en brouillon. Cliquer sur un cours pour l'ajuster, puis publier.`); return dessiner();
   }
   const v = saisie(), se = semAuto(), sansCours = joursSansCours(v.conges); if (!sansCours) return erreur("Jours sans cours : écrire par exemple 10/03/2027, 01/04/2027 au 05/04/2027.");
   localStorage.setItem(CLE_CONGES, v.conges.trim()); erreur(""); $("#bilan-auto").innerHTML = "<p>Calcul en cours...</p>";
   await referentiel();                                                   // disponibilités et modules du moment
-  const L = modulesAuto(), propres = new Set(L.map(a => a.id)), refaire = !!v.refaire, enleve = c => refaire && propres.has(c.affectation_id) && c.auto && !c.publie && c.jour > auj();
+  const communs = [], seuls = [], volume = {};
+  if (v.reunir) for (const { longs, courts, max } of volumesMixtes(modulesAuto())) {
+    const oui = courts.filter(a => v["long_" + a.id]); for (const a of courts) volume[a.id] = oui.includes(a) ? max : volSeul(a);
+    if (oui.some(a => +a.volume !== max)) communs.push(...[...longs, ...oui].map(a => a.id));
+    seuls.push(...courts.filter(a => !oui.includes(a) && a.volume_seul != null).map(a => a.id));
+  }
+  const L = modulesAuto().map(a => a.id in volume ? { ...a, volume: volume[a.id] } : a), propres = new Set(L.map(a => a.id)), refaire = !!v.refaire, enleve = c => refaire && propres.has(c.affectation_id) && c.auto && !c.publie && c.jour > auj();
   // les heures déjà programmées avant la date de départ comptent aussi dans le volume
   const [autour, siennes] = await Promise.all([charger(v.du, se.date_fin), creneauxDe([...propres])]), seances = [...new Map([...autour, ...siennes].map(c => [c.id, c])).values()].filter(c => !enleve(c));
   await new Promise(r => setTimeout(r, 30));                             // laisser l'écran afficher « Calcul en cours »
@@ -456,7 +471,7 @@ async function programmer() {
   $("#bilan-auto").innerHTML = !r.modules ? "<p>Toutes les heures de ce semestre sont déjà programmées.</p>" : `<p><b>${s(r.lignes.length, "séance")} à placer, ${nb(h)} H</b> sur ${nb(h + manque)} H restantes, pour ${s(poses.size, "module")}. Aucun doublon.${r.communs && poses.size ? ` ${r.communs} cours commun${r.communs > 1 ? "s" : ""} à plusieurs filières.` : ""}</p>
     ${aNommer ? `<p class="petit-txt">${s(aNommer, "module")} sans professeur nommé : vérifier l'horaire quand il sera connu.</p>` : ""}
     ${r.manque.length ? `<div class="avis" style="margin:0"><b>${nb(manque)} H à placer à la main</b><ul style="margin:6px 0 0;padding-left:18px;max-height:220px;overflow:auto">${r.manque.map(x => `<li>${esc(x.a.module)}, ${esc(nomClasse(x.a))}, ${esc(x.a.prof)} : ${nb(x.h)} H, ${esc(x.raison)}.</li>`).join("")}</ul></div>` : ""}`;
-  if (r.lignes.length) { F.plan = { lignes: r.lignes, refaire }; $("#dlg-oui").textContent = "Enregistrer en brouillon"; }
+  if (r.lignes.length || communs.length + seuls.length) { F.plan = { lignes: r.lignes, refaire, communs, seuls }; $("#dlg-oui").textContent = "Enregistrer en brouillon"; }
 }
 
 // ================================================================ export Word au format ENSUP (export-emploi.js)
