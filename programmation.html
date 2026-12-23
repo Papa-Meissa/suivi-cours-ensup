@@ -35,6 +35,7 @@
 <script src="commun.js"></script>
 <script src="export-emploi.js"></script>
 <script src="dispo.js"></script>
+<script src="cumul.js"></script>
 <script src="auto-emploi.js"></script>
 <script>
 // Espace programmation : emplois du temps, salles, volumes, liens des classes.
@@ -200,6 +201,21 @@ const V = {
       ${l.length ? `<ul class="liste">${l.map(([id, { a, m }]) => { const d = R.D[id]; return `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:220px"><b>${esc(`${a.civ} ${a.prenomProf} ${a.nomProf}`.replace(/ +/g, " ").trim())}</b> <span class="puce ${d ? "ok" : "att"}">${d ? d.par_prof ? "Rempli par le professeur" : "Saisi par la programmation" : "Pas encore de réponse"}</span>${!d && demandes()[id] ? ` <span class="petit-txt">Demandé le ${demandes()[id]}</span>` : ""}<br>
         <span class="petit-txt">${esc([...m].join(", "))}${d ? `<br>${esc(texteDispo(d.plages))}${d.note ? `<br>Remarque : ${esc(d.note)}` : ""}` : ""}</span></div>${peut() ? `<button class="btn ${d ? "sec " : ""}petit" data-a="demander" data-id="${id}" aria-label="Demander ses disponibilités à ${esc(a.prof)}">Demander</button><button class="btn sec petit" data-a="dispo" data-id="${id}">${d ? "Modifier" : "Saisir"}</button>` : ""}</li>`; }).join("")}</ul>` : '<p class="vide">Aucun professeur attribué à ce niveau.</p>'}</div>`;
   },
+  // cumuls envoyés par les assistants de suivi : où en est chaque classe, quels cours rattraper
+  async cumuls() {
+    const { data, error } = await sb.from("cumuls").select("*").eq("statut", "ENVOYE").order("au", { ascending: false }).order("envoye_le", { ascending: false }).limit(200); if (error) throw error;
+    E.cumuls = data; nonLus = data.filter(c => !c.lu_programmation_le).length;
+    const l = data.filter(c => campusDe(c.donnees.niveau) === E.campus), c = l.find(x => x.id === E.cumul);
+    if (c) {
+      const d = c.donnees, r = resumeCumul(d);
+      return `<div class="tete"><h2>${esc(d.niveau)} ${esc(d.groupe)}, ${esc(d.semestre)}</h2><button class="btn sec" data-a="cumul" data-id="">Retour à la liste</button><button class="btn" data-a="cumulWord" data-id="${c.id}">Exporter en Word</button></div>
+        <div class="avis" ${r.alerte ? "" : 'style="background:var(--ok-bg);color:var(--ok)"'}>${esc(r.texte)}</div>
+        <div class="panel"><p style="margin-top:0">${cuPeriode(c.du, c.au)}. Envoyé le ${new Date(c.envoye_le).toLocaleDateString("fr-FR")}${c.envoye_nom ? " par " + esc(c.envoye_nom) : ""}. ${cuLu(c)}</p>${c.note ? `<p><b>Remarque du suivi :</b> ${esc(c.note)}</p>` : ""}
+        <div class="defile">${vueCumul(d, false, peut() ? (x, t) => (t || !x.commence) && R.A[x.aff] ? `<button class="btn ${t ? "" : "sec "}petit" data-a="rattraper" data-id="${x.aff}" aria-label="Programmer ${t ? "un rattrapage" : "un cours"}, ${esc(x.module)}">${t ? "Programmer un rattrapage" : "Programmer"}</button>` : "" : null)}</div></div>`;
+    }
+    return `<div class="tete"><h2>Cumuls reçus</h2></div><div class="panel"><p style="margin-top:0">Point régulier envoyé par les assistants de suivi : heures faites, retards et fin probable de chaque module.</p>
+      ${l.length ? `<ul class="liste">${l.map(c => { const d = c.donnees; return `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:260px"><b>${esc(d.niveau)} ${esc(d.groupe)}</b>, ${esc(d.semestre)} ${c.lu_programmation_le ? "" : '<span class="puce att">À lire</span>'}<br>${cuPeriode(c.du, c.au)}<br><span class="petit-txt">${esc(resumeCumul(d).texte)}</span></div><button class="btn sec petit" data-a="cumul" data-id="${c.id}">Ouvrir</button><button class="btn sec petit" data-a="cumulWord" data-id="${c.id}">Word</button></li>`; }).join("")}</ul>` : `<p class="vide">Aucun cumul reçu pour ${VILLES[E.campus]}.</p>`}</div>`;
+  },
   async liens() {
     const c = new Map(); for (const a of duNiveau().filter(a => a.semestre.date_debut)) for (const g of atomes(a.groupe)) { const f = filieres(a.filieres); for (const x of f.length ? f : [""]) c.set(g + "|" + x, [g, x]); }
     const l = [...c.values()].sort((a, b) => a.join().localeCompare(b.join(), "fr", { numeric: true }));
@@ -209,15 +225,17 @@ const V = {
       ${l.length ? `<ul class="liste">${l.map(([g, f]) => `<li style="flex-wrap:wrap"><div class="corps" style="flex-basis:160px"><b>${esc(R.N[E.niveau].code)} ${esc(g)}</b> ${esc(f || "(toute la classe)")}</div><button class="btn sec petit" data-a="lien" data-v="copier" data-g="${esc(g)}" data-fil="${esc(f)}">Copier</button><button class="btn sec petit" data-a="lien" data-v="wa" data-g="${esc(g)}" data-fil="${esc(f)}">WhatsApp</button></li>`).join("")}</ul>` : '<p class="vide">Aucune classe en cours pour ce niveau.</p>'}</div>`;
   },
 };
-const MENU = { emploi: "Emploi du temps", volumes: "Volumes horaires", disponibilites: "Disponibilités", salles: "Salles", liens: "Liens des classes" };
+const MENU = { emploi: "Emploi du temps", volumes: "Volumes horaires", cumuls: "Cumuls", disponibilites: "Disponibilités", salles: "Salles", liens: "Liens des classes" };
 const page = () => Object.hasOwn(MENU, location.hash.slice(1)) ? location.hash.slice(1) : "emploi";
-let tour = 0;
+let tour = 0, nonLus = 0;                                                 // nonLus : cumuls reçus, pas encore ouverts par la programmation
+const menu = p => { $("#menu").innerHTML = Object.entries(MENU).map(([k, t]) => `<a href="#${k}" ${k === p ? 'aria-current="page"' : ""}>${t}${k === "cumuls" && nonLus && moi.role === "PROGRAMMATION" ? ` (${nonLus} à lire)` : ""}</a>`).join(""); };
 async function dessiner(entree) {
   const n = ++tour, p = page(), v = $("#vue");
-  $("#menu").innerHTML = Object.entries(MENU).map(([k, t]) => `<a href="#${k}" ${k === p ? 'aria-current="page"' : ""}>${t}</a>`).join("");
+  menu(p);
   const f = document.activeElement?.dataset, memo = f?.f || f?.a ? { ...f } : null;
   let h; try { h = await V[p](); } catch (e) { h = `<div class="avis err">Chargement impossible : ${esc(e.message)}. Vérifier la connexion internet puis recharger la page.</div>`; }
   if (n !== tour) return;                                                // un affichage plus récent est en route
+  if (p === "cumuls") menu(p);
   v.innerHTML = (mesCampus().length > 1 ? barreCampus() : "") + h; v.classList.remove("entre"); if (entree) { void v.offsetWidth; v.classList.add("entre"); scrollTo(0, 0); }
   else if (memo) [...v.querySelectorAll("[data-a],[data-f]")].find(e => ["a", "f", "id", "v"].every(k => e.dataset[k] === memo[k]))?.focus({ preventScroll: true });
 }
@@ -443,8 +461,6 @@ async function programmer() {
 
 // ================================================================ export Word au format ENSUP (export-emploi.js)
 const CLE_CACHET = "ensup-cachet";                                       // image du cachet : gardée sur cet ordinateur, jamais publiée
-const DOCX = { src: "https://cdn.jsdelivr.net/npm/docx@9.5.1/dist/index.iife.js", integrity: "sha384-HWC8sFPgg/WYrr43jIR6e0YIKgPkS3VLdteGgh9MFlUet3xdAVEM8YS69xP4Puse", crossOrigin: "anonymous" };
-const chargerDocx = () => window.docx ? Promise.resolve() : new Promise((ok, ko) => { const x = Object.assign(document.createElement("script"), DOCX); x.onload = ok; x.onerror = () => { x.remove(); ko(new Error("Module Word indisponible : vérifier la connexion internet.")); }; document.head.append(x); });
 async function creneauxDe(ids) {
   const lots = []; for (let i = 0; i < ids.length; i += 80) lots.push(ids.slice(i, i + 80));
   return (await Promise.all(lots.map(l => lireTout(() => sb.from("creneaux").select("*").in("affectation_id", l).order("id"))))).flat();
@@ -502,6 +518,21 @@ const A = {
   ouvrir: d => fenetreCours(E.cren.find(c => c.id === d.id)), salle: d => fenetreSalle(R.S[d.id]),
   campus: d => { if (E.campus === d.v) return; allerCampus(d.v); dessiner(); },
   vue: d => { if (E.vue === d.v) return; E.vue = d.v; if (d.v === "semaine" && E.du && (E.sem < E.du || E.au && E.sem > E.au)) E.sem = E.du; dessiner(); },
+  async cumul(d) {
+    E.cumul = d.id; const c = E.cumuls.find(x => x.id === d.id);
+    if (c && !c.lu_programmation_le && moi.role === "PROGRAMMATION") verif(await sb.rpc("cumul_lu", { p_id: c.id }));
+    dessiner(true);
+  },
+  async cumulWord(d) { const c = E.cumuls.find(x => x.id === d.id); annoncer(`${await exporterCumul(c.donnees, c.du, c.au)} téléchargé.`); },
+  // ouvre l'emploi du temps de la classe, fenêtre prête : une séance de rattrapage dans la semaine qui suit le cumul
+  async rattraper(d) {
+    const a = R.A[d.id], c = E.cumuls.find(x => x.id === E.cumul), tard = cuTard(c.donnees, c.donnees.lignes.find(l => l.aff === d.id)), du = [plus(c.au, 1), auj()].sort().at(-1);
+    Object.assign(E, { niveau: a.niveau, groupe: "", filiere: "", vue: "periode", semestre: a.semestre_id });
+    history.pushState(null, "", "#emploi"); await dessiner(true); fenetreCours(); if (!$("#dlg").open) return;
+    const f = n => $(`#champs [name="${n}"]`); f("affectation_id").value = a.id; if (tard) f("type").value = "RATTRAPAGE";
+    f("affectation_id").dispatchEvent(new Event("change", { bubbles: true })); f("du").value = du;
+    if (tard) { F.au = true; f("au").value = plus(du, 6); } compter();
+  },
   async periode() {
     const du = $("#p-du").value, au = $("#p-au").value; if (!du || !au) return annoncer("Choisir le début et la fin de la période.", true);
     if (au < du) return annoncer("La fin doit être après le début.", true);
@@ -546,6 +577,7 @@ $("#sortir").onclick = async () => { await sb.auth.signOut(); location.href = ".
   try { await referentiel(); } catch (e) { return $("#vue").innerHTML = `<div class="avis err">Chargement impossible : ${esc(e.message)}</div>`; }
   if (!R.niveaux.length) return $("#vue").innerHTML = '<p class="vide">Aucun niveau attribué à votre compte : demander à la direction.</p>';
   allerCampus(localStorage.getItem(CLE_CAMPUS)); dessiner(true);
+  if (moi.role === "PROGRAMMATION") { const { data } = await sb.from("cumuls").select("id, lu_programmation_le").eq("statut", "ENVOYE").limit(200); nonLus = (data || []).filter(c => !c.lu_programmation_le).length; menu(page()); }
 })();
 </script>
 </body>

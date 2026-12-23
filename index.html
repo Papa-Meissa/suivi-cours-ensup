@@ -12,6 +12,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="dispo.js"></script>
+<script src="cumul.js"></script>
 <style>
   /* Charte ENSUP Afrique : marine et rouge du logo */
   :root { --marine:#212854; --marine-2:#2e3670; --rouge:#d22f2c;
@@ -305,6 +306,7 @@
 <div class="ecran" id="e-app">
   <nav id="menu">
     <button data-o="saisie" class="on">Saisie de la semaine</button>
+    <button data-o="cumuls" id="m-cumuls">Cumuls</button>
     <button data-o="parametrage">Paramétrage</button>
     <button data-o="verification" class="dir">Vérification</button>
     <button data-o="comptes" class="dir">Comptes</button>
@@ -366,6 +368,24 @@
         <div id="m-verif" class="msg"></div>
         <div class="scroll" style="margin-top:12px" id="v-liste"></div>
       </div>
+    </section>
+
+    <section class="onglet" id="o-cumuls">
+      <div class="panel" id="k-saisie">
+        <p style="margin-top:0">Le cumul fait le point d'une classe à une date : heures faites par module, retard sur la fin des cours et fin probable. Il est calculé avec les semaines saisies et l'emploi du temps. Vérifier, compléter, puis envoyer.</p>
+        <div class="row">
+          <label>Niveau<select id="k-niveau"></select></label>
+          <label>Semestre<select id="k-semestre"></select></label>
+          <label>Groupe<select id="k-groupe"></select></label>
+          <label>Du<input type="date" id="k-du"></label>
+          <label>Au<input type="date" id="k-au"></label>
+          <button class="btn sec" id="k-calculer">Calculer le cumul</button>
+        </div>
+      </div>
+      <div class="panel" id="k-corps" hidden></div>
+      <div id="m-cumul" class="msg" style="margin-bottom:16px"></div>
+      <div class="panel dir"><b>Un assistant par niveau</b><div class="scroll" style="margin-top:12px" id="k-niveaux"></div></div>
+      <div class="panel"><b id="k-titre"></b><div class="scroll" style="margin-top:12px" id="k-liste"></div></div>
     </section>
 
     <section class="onglet" id="o-exercices">
@@ -540,6 +560,8 @@ async function demarrer() {
   document.querySelector('#menu [data-o="saisie"]').textContent = lecteur() ? "Tableau de la semaine" : "Saisie de la semaine";
   document.querySelector('#menu [data-o="saisie"]').style.display = programme ? "none" : "";
   $("#m-exercices").style.display = ["ASSISTANT", "ADMIN"].includes(moi.role) ? "" : "none";
+  $("#m-cumuls").style.display = programme ? "none" : "";
+  $("#k-niveau").innerHTML = opts; $("#k-saisie").hidden = lecteur(); if (lecteur()) lireCumuls().catch(e => console.warn("Cumuls indisponibles", e.message));
   if (lecteur()) document.querySelector('#menu [data-o="verification"]').click();
   if (location.hash === "#parametrage") document.querySelector('#menu [data-o="parametrage"]').click();
   if (!NIV.length) msg("#m-saisie", "Aucun niveau attribué à votre compte : demander à la direction.", false);
@@ -555,6 +577,7 @@ document.querySelectorAll("#menu button").forEach(b => b.onclick = () => {
   if (b.dataset.o === "comptes") dessinerComptes();
   if (b.dataset.o === "verification") listerSemaines();
   if (b.dataset.o === "exercices") ouvrirExercices();
+  if (b.dataset.o === "cumuls") ouvrirCumuls();
 });
 
 // ================================================================ données d'un niveau
@@ -924,6 +947,112 @@ $("#v-tout").onclick = async () => {
   msg("#m-verif", "Téléchargé : " + noms.join(", ") + " (un classeur par niveau, une feuille par semaine).", true);
 };
 
+// ================================================================ cumuls : préparés et envoyés par l'assistant, lus par la direction et la programmation
+const CU = { liste: [], D: null, c: null };                             // c : cumul affiché { semestre_id, groupe_id, du, au, donnees, statut... }
+async function lireCumuls() {
+  // ponytail: les 200 derniers suffisent (environ un trimestre) ; ajouter un filtre par niveau si l'historique devient utile
+  const { data, error } = await sb.from("cumuls").select("*").order("au", { ascending: false }).order("envoye_le", { ascending: false }).limit(200);
+  if (error) throw error;
+  CU.liste = data;
+  const n = lecteur() ? data.filter(c => !c.lu_direction_le).length : 0;
+  $("#m-cumuls").textContent = n ? `Cumuls (${n} à lire)` : "Cumuls";
+}
+// direction : qui suit chaque niveau, et son dernier cumul envoyé
+async function suiviNiveaux() {
+  const [p, pn] = await Promise.all([sb.from("profils").select("id, nom, email, role"), sb.from("profil_niveaux").select("*")]); if (p.error || pn.error) throw p.error || pn.error;
+  $("#k-niveaux").innerHTML = `<table><tr><th>Niveau</th><th>Assistant(e) responsable</th><th>Dernier cumul envoyé</th></tr>${NIV.map(n => {
+    const q = p.data.filter(u => u.role === "ASSISTANT" && pn.data.some(x => x.profil_id === u.id && x.niveau_id === n.id)).map(u => u.nom || u.email), c = CU.liste.find(x => x.statut === "ENVOYE" && x.donnees.niveau === n.code);
+    return `<tr><td><b>${esc(n.code)}</b></td><td>${q.length ? esc(q.join(", ")) : '<span class="statut st-A_CORRIGER">Aucun assistant</span>'}${q.length > 1 ? ' <span class="statut st-A_CORRIGER">Plusieurs</span>' : ""}</td><td>${c ? `${cuPeriode(c.du, c.au)}, ${esc(c.donnees.groupe)}` : "Aucun"}</td></tr>`; }).join("")}</table>`;
+}
+async function ouvrirCumuls() {
+  effacer("#m-cumul"); CU.c = null; dessinerCumul();
+  try { await lireCumuls(); listerCumuls(); if (estDirection()) await suiviNiveaux(); if (!lecteur()) await choixCumul("niveau"); } catch (e) { msg("#m-cumul", "Chargement impossible : " + e.message, false); }
+}
+const affCumul = () => CU.D.affectations.filter(a => a.semestre_id === $("#k-semestre").value && a.groupe_id === $("#k-groupe").value);
+async function choixCumul(quoi) {
+  const nid = $("#k-niveau").value, n = niveau(nid); if (!n) return;
+  if (quoi === "niveau") {
+    const D = await donneesNiveau(nid, true); if ($("#k-niveau").value !== nid) return;
+    CU.D = D; const l = D.semestres.filter(x => x.date_debut && D.affectations.some(a => a.semestre_id === x.id)).sort((a, b) => a.date_debut.localeCompare(b.date_debut)), auj = iso(new Date());
+    const cours = l.filter(x => x.date_debut <= auj).at(-1) || l[0];
+    $("#k-semestre").innerHTML = l.map(x => `<option value="${x.id}" ${x === cours ? "selected" : ""}>${esc(x.nom)}, ${esc(x.annee)}</option>`).join("");
+    if (!l.length) msg("#m-cumul", "Aucun semestre daté pour ce niveau : la date de début se fixe dans « Paramétrage », onglet Semestres, ou à la programmation.", false); else effacer("#m-cumul");
+  }
+  if (quoi !== "groupe") {
+    const g = [...new Set(CU.D.affectations.filter(a => a.semestre_id === $("#k-semestre").value).map(a => a.groupe_id))].map(id => CU.D.grp[id]).sort((a, b) => a.nom.localeCompare(b.nom));
+    $("#k-groupe").innerHTML = g.map(x => `<option value="${x.id}">${esc(x.nom)}</option>`).join("");
+  }
+  // période proposée : la dernière semaine saisie pour la classe, sinon la semaine passée
+  const ids = affCumul().map(a => a.id), der = CU.D.seances.filter(x => ids.includes(x.affectation_id)).map(x => x.semaine).sort().at(-1), du = der || debutSemaine(plus(iso(new Date()), -7), n.type_semaine);
+  $("#k-du").value = du; $("#k-au").value = finSemaine(du, n.type_semaine);
+}
+for (const q of ["niveau", "semestre", "groupe"]) $("#k-" + q).onchange = () => { CU.c = null; dessinerCumul(); choixCumul(q).catch(e => msg("#m-cumul", "Chargement impossible : " + e.message, false)); };
+$("#k-calculer").onclick = async e => {
+  const b = e.currentTarget; b.disabled = true; effacer("#m-cumul");
+  try { await calculerCumul(); } catch (x) { msg("#m-cumul", "Calcul impossible : " + x.message, false); } finally { b.disabled = false; }
+};
+async function calculerCumul() {
+  const nid = $("#k-niveau").value, n = niveau(nid), du = $("#k-du").value, au = $("#k-au").value;
+  if (!$("#k-semestre").value || !$("#k-groupe").value || !du || !au) return msg("#m-cumul", "Choisir le semestre, le groupe et la période.", false);
+  if (au < du) return msg("#m-cumul", "La fin de la période doit être après son début.", false);
+  CU.D = await donneesNiveau(nid, true); await lireCumuls();
+  const semestre_id = $("#k-semestre").value, groupe_id = $("#k-groupe").value, s = CU.D.sem[semestre_id], aff = affCumul(), ids = aff.map(a => a.id);
+  let cr = []; for (let i = 0; i < ids.length; i += 80) cr = cr.concat(await lireTout(() => sb.from("creneaux").select("id, affectation_id, jour, debut, fin, statut").in("affectation_id", ids.slice(i, i + 80)).order("id")));
+  const deja = CU.liste.find(c => cuCle(c) === cuCle({ semestre_id, groupe_id, au }));
+  const lignes = lignesCumul({ aff: aff.map(a => ({ ...a, module: a.modules?.intitule || "", prof: a.profs?.nom === "PROFESSEUR A DEFINIR" ? "À définir" : `${a.profs?.civilite || ""} ${a.profs?.nom || ""}`.trim() })), seances: CU.D.seances, creneaux: cr, au, fin: s.date_fin || "", weekend: n.type_semaine === "SAM-DIM" });
+  const vides = []; for (let x = debutSemaine(du, n.type_semaine); x <= au; x = plus(x, 7)) if (!CU.D.seances.some(y => y.semaine === x && ids.includes(y.affectation_id))) vides.push(dateFr(x));
+  CU.c = { id: deja?.id, semestre_id, groupe_id, du, au, statut: deja?.statut || "BROUILLON", envoye_le: deja?.envoye_le, note: deja?.note || "", vides,
+    donnees: { niveau: n.code, semestre: s.nom, annee: s.annee, groupe: CU.D.grp[groupe_id].nom, debut: s.date_debut || "", fin: s.date_fin || "", lignes: garderManuel(lignes, deja?.donnees.lignes) } };
+  dessinerCumul();
+}
+function dessinerCumul() {
+  const c = CU.c, z = $("#k-corps"); z.hidden = !c; if (!c) return void (z.innerHTML = "");
+  const d = c.donnees, ro = lecteur() || c.lecture, r = resumeCumul(d), envoye = c.statut === "ENVOYE";
+  z.innerHTML = `<div class="bandeau" style="margin-top:0"><b>${esc(d.niveau)} ${esc(d.groupe)}, ${esc(d.semestre)}</b> <span>${cuPeriode(c.du, c.au)}</span>
+      <div style="margin-top:6px">${esc(r.texte)}</div>
+      ${c.vides?.length ? `<div class="alerte">Aucune séance saisie pour ${c.vides.length > 1 ? "les semaines" : "la semaine"} du ${c.vides.join(", du ")} : le cumul s'arrête aux semaines saisies.</div>` : ""}
+      ${envoye ? `<div style="margin-top:6px;font-size:13px">Envoyé le ${new Date(c.envoye_le).toLocaleDateString("fr-FR")}${c.envoye_nom ? " par " + esc(c.envoye_nom) : ""}.${ro ? ` ${cuLu(c)}` : " Un nouvel envoi remplace le précédent, qui devra être relu."}</div>` : ""}</div>
+    <div class="scroll" style="margin-top:12px">${vueCumul(d, !ro)}</div>
+    ${ro ? c.note ? `<p><b>Remarque de l'assistant(e) :</b> ${esc(c.note)}</p>` : "" : `<label style="margin-top:12px">Remarque pour la direction et la programmation (facultatif)<textarea id="k-note" maxlength="1000">${esc(c.note)}</textarea></label>`}
+    <div class="row" style="margin-top:12px">${ro ? "" : `<button class="btn" id="k-envoyer">${envoye ? "Envoyer de nouveau" : "Envoyer à la programmation et à la direction"}</button>${envoye ? "" : '<button class="btn sec" id="k-brouillon">Enregistrer le brouillon</button>'}`}
+      <button class="btn sec" id="k-word">Exporter en Word</button><button class="btn sec" id="k-fermer">Fermer</button></div>`;
+  z.querySelectorAll("[data-cu]").forEach(x => x.onchange = () => {
+    const l = d.lignes[+x.dataset.i], k = x.dataset.cu; l[k] = x.value.trim(); l.manuel = { ...l.manuel, [k]: true };
+    if (k === "fin") { c.note = $("#k-note").value; dessinerCumul(); }
+  });
+  $("#k-fermer").onclick = () => { CU.c = null; effacer("#m-cumul"); dessinerCumul(); };
+  $("#k-word").onclick = () => wordCumul(c);
+  if (ro) return;
+  $("#k-note").onchange = e => c.note = e.target.value.trim();
+  $("#k-envoyer").onclick = () => garderCumul("ENVOYE");
+  if (!envoye) $("#k-brouillon").onclick = () => garderCumul("BROUILLON");
+}
+async function wordCumul(c) { try { msg("#m-cumul", `« ${await exporterCumul(c.donnees, c.du, c.au)} » téléchargé.`, true); } catch (e) { msg("#m-cumul", "Export impossible : " + e.message, false); } }
+async function garderCumul(statut) {
+  const c = CU.c, b = $("#k-corps").querySelectorAll("button"); c.note = $("#k-note").value.trim();
+  if (statut === "ENVOYE" && c.vides?.length && !confirm("Des semaines de la période ne sont pas saisies. Envoyer ce cumul quand même ?")) return;
+  b.forEach(x => x.disabled = true);
+  const { data, error } = await sb.from("cumuls").upsert({ semestre_id: c.semestre_id, groupe_id: c.groupe_id, du: c.du, au: c.au, donnees: c.donnees, note: c.note, statut }, { onConflict: "semestre_id,groupe_id,au" }).select("*");
+  b.forEach(x => x.disabled = false);
+  if (error || !data?.length) return msg("#m-cumul", "Enregistrement refusé : " + (error?.message || "compte sans accès à ce niveau."), false);
+  CU.c = { ...c, ...data[0] }; dessinerCumul();
+  msg("#m-cumul", statut === "ENVOYE" ? "Cumul envoyé : la programmation et la direction le voient dans leur espace." : "Brouillon enregistré : la programmation et la direction ne le voient pas encore.", true);
+  try { await lireCumuls(); listerCumuls(); } catch (e) { console.warn(e.message); }
+}
+function listerCumuls() {
+  $("#k-titre").textContent = lecteur() ? "Cumuls reçus" : "Cumuls préparés et envoyés";
+  $("#k-liste").innerHTML = CU.liste.length ? `<table><tr><th>Classe</th><th>Période</th><th>Situation</th><th>Suivi</th><th></th></tr>${CU.liste.map((c, i) => { const d = c.donnees, env = c.statut === "ENVOYE", neuf = lecteur() && !c.lu_direction_le;
+    return `<tr><td><b>${esc(d.niveau)} ${esc(d.groupe)}</b><br>${esc(d.semestre)}</td><td>${cuPeriode(c.du, c.au)}</td><td>${esc(resumeCumul(d).texte)}</td>
+      <td><span class="statut st-${neuf ? "A_CORRIGER" : env ? "SOUMISE" : "BROUILLON"}">${neuf ? "À lire" : env ? "Envoyé" : "Brouillon"}</span>${env ? `<div style="font-size:12px">Le ${new Date(c.envoye_le).toLocaleDateString("fr-FR")}${c.envoye_nom ? " par " + esc(c.envoye_nom) : ""}. ${lecteur() ? "" : cuLu(c)}</div>` : ""}</td>
+      <td style="white-space:nowrap"><button class="btn sec petit" data-k="${i}">Ouvrir</button> <button class="btn sec petit" data-kw="${i}">Word</button></td></tr>`; }).join("")}</table>` : `<p class="vide">${lecteur() ? "Aucun cumul reçu pour le moment." : "Aucun cumul pour le moment. Choisir une classe et une période, puis « Calculer le cumul »."}</p>`;
+  $("#k-liste").querySelectorAll("[data-kw]").forEach(b => b.onclick = () => wordCumul(CU.liste[+b.dataset.kw]));
+  $("#k-liste").querySelectorAll("[data-k]").forEach(b => b.onclick = async () => {
+    const c = structuredClone(CU.liste[+b.dataset.k]); effacer("#m-cumul"); CU.c = { ...c, lecture: c.statut === "ENVOYE" }; dessinerCumul();   // une copie : corriger un cumul envoyé passe par « Calculer »
+    $("#k-corps").scrollIntoView({ block: "start", behavior: calme.matches ? "auto" : "smooth" });
+    if (lecteur() && !c.lu_direction_le) { const { error } = await sb.rpc("cumul_lu", { p_id: c.id }); if (!error) try { await lireCumuls(); listerCumuls(); if (CU.c?.id === c.id) { CU.c.lu_direction_le = new Date().toISOString(); dessinerCumul(); } } catch (e) { console.warn(e.message); } }
+  });
+}
+
 // ================================================================ comptes (direction)
 async function dessinerComptes() {
   effacer("#m-comptes");
@@ -940,6 +1069,9 @@ async function dessinerComptes() {
   $("#c-liste").querySelectorAll("tr[data-u]").forEach(tr => {
     const id = tr.dataset.u;
     tr.querySelector("[data-enr]").onclick = async () => {
+      // un seul assistant par niveau : prévenir avant d'en donner un déjà suivi par quelqu'un d'autre
+      const pris = tr.querySelector('[data-c="role"]').value !== "ASSISTANT" ? [] : [...tr.querySelectorAll("[data-n]:checked")].flatMap(c => { const a = p.data.find(u => u.id !== id && u.role === "ASSISTANT" && pn.data.some(x => x.profil_id === u.id && x.niveau_id === c.dataset.n)); return a ? [`${niv.find(n => n.id === c.dataset.n).code} (${a.nom || a.email})`] : []; });
+      if (pris.length && !confirm(`Chaque niveau est suivi par un seul assistant. Déjà attribué : ${pris.join(", ")}. L'attribuer aussi à ce compte ?`)) return;
       const maj = { nom: tr.querySelector('[data-c="nom"]').value.trim() };
       if (id !== moi.id) maj.role = tr.querySelector('[data-c="role"]').value;
       let { error } = await sb.from("profils").update(maj).eq("id", id);
@@ -947,7 +1079,7 @@ async function dessinerComptes() {
       const coches = [...tr.querySelectorAll("[data-n]:checked")].map(c => ({ profil_id: id, niveau_id: c.dataset.n }));
       if (!error && coches.length) ({ error } = await sb.from("profil_niveaux").insert(coches));
       if (error) return msg("#m-comptes", "Refusé : " + error.message, false);
-      msg("#m-comptes", "Compte enregistré.", true);
+      await dessinerComptes(); msg("#m-comptes", "Compte enregistré.", true);
     };
     tr.querySelector("[data-mdp]").onclick = async () => {
       const m = prompt("Nouveau mot de passe provisoire (8 caractères minimum) :"); if (!m) return;
