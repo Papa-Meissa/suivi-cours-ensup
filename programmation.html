@@ -434,7 +434,7 @@ function fenetreAuto() {
       ${sans ? `<p class="petit-txt">${s(sans, "professeur")} sur ${P.size} sans disponibilités : leurs cours seront placés « à confirmer ». <a href="#disponibilites" onclick="$('#dlg').close()">Voir les disponibilités</a></p>` : ""}</div>`
     + champ("du", "Programmer à partir du", `<input type="date" name="du" required min="${plus(auj(), 1)}" max="${se.date_fin}" value="${[se.date_debut, plus(auj(), 1)].sort().at(-1)}">`) + champ("fin", "Jusqu'au", `<input type="date" value="${se.date_fin}" disabled>`)
     + champ("conges", "Jours sans cours (facultatif)", `<input name="conges" value="${esc(localStorage.getItem(CLE_CONGES))}" placeholder="10/03/2027, 01/04/2027 au 05/04/2027">`, 1)
-    + '<label class="chk large"><input type="checkbox" name="reunir" checked>Réunir les filières d\'un même groupe qui ont le même module avec le même professeur (une seule salle, un seul horaire)</label>'
+    + '<label class="chk large"><input type="checkbox" name="reunir" checked>Réunir les filières d\'un même groupe qui ont le même module avec le même professeur (une seule salle, un seul horaire). Si une filière a plus d\'heures, elle termine seule.</label>'
     + (dejaAuto ? `<label class="chk large"><input type="checkbox" name="refaire" checked>Recalculer les ${s(dejaAuto, "séance")} déjà placées automatiquement et jamais modifiées</label>` : "") + '<div id="bilan-auto" class="large" role="status"></div>';
   $("#dlg-oui").hidden = false; $("#dlg-deprog").hidden = $("#dlg-suppr").hidden = true; ouvrirDlg("Programmation automatique"); $("#dlg-oui").textContent = "Calculer";
 }
