@@ -62,7 +62,7 @@ function aPreciser() {                                                   // clas
 }
 // ce qui a une date : devoirs et exercices à rendre, évaluations et examens programmés
 const echeances = () => [
-  ...exos().filter(x => x.echeance && x.type !== "SUPPORT").map(x => ({ id: x.id, jour: x.echeance, heure: "", type: TYPES_EXO[x.type] || x.type, titre: x.titre, module: x.module, details: x.consigne, lien: x.lien })),
+  ...exos().filter(x => x.echeance && ["EXERCICE", "DEVOIR"].includes(x.type)).map(x => ({ id: x.id, jour: x.echeance, heure: "", type: TYPES_EXO[x.type] || x.type, titre: x.titre, module: x.module, details: x.consigne, lien: x.lien })),
   ...offs("0000", "9999").filter(x => EXAMENS.includes(x.type) && x.statut === "PREVU").map(x => ({ id: x.id, jour: x.jour, heure: x.debut, type: TYPES_OFF[x.type], titre: x.module, module: "", details: lieuOff(x), lien: "" })),
 ].sort((a, b) => (a.jour + a.heure).localeCompare(b.jour + b.heure));
 
@@ -88,17 +88,19 @@ function lienClasse() {                                                  // lien
 }
 
 // ================================================================ morceaux d'écran
-const TYPES_OFF = { COURS: "Cours", "TD/TP": "TD/TP", EVALUATION: "Évaluation", EXAMEN: "Examen", RATTRAPAGE: "Rattrapage" }, TYPES_EXO = { SUPPORT: "Support de cours", EXERCICE: "Exercice", DEVOIR: "Devoir" };
+const TYPES_OFF = { COURS: "Cours", "TD/TP": "TD/TP", EVALUATION: "Évaluation", EXAMEN: "Examen", RATTRAPAGE: "Rattrapage" }, TYPES_EXO = { SUPPORT: "Support de cours", EXERCICE: "Exercice", DEVOIR: "Devoir", EXAMEN: "Document d'examen" };
 const lieuOff = x => x.salle ? x.salle + (x.lieu ? ", " + x.lieu : "") : "Salle à préciser";
 const motifOff = x => x.statut === "DEPROGRAMME" ? `Déprogrammé${x.motif && !/^Cours (annulé|déprogrammé)$/.test(x.motif) ? " : " + x.motif : ""}` : x.jour_initial ? `Déplacé, prévu au départ ${dateC(x.jour_initial)} à ${x.debut_initial}` : "";
 const rond = '<span class="rond"></span>';
 const EXAMENS = ["EVALUATION", "EXAMEN"], change = x => x.statut === "DEPROGRAMME" || x.jour_initial;
 const panneau = (t, l, vide) => `<section class="panel"><h3>${t}</h3>${l.length ? `<ul class="liste">${l.join("")}</ul>` : `<p class="vide">${vide}</p>`}</section>`;
 const passes = l => l.length ? `<details class="panel bloc"><summary>Dates passées (${l.length})</summary><ul class="liste">${l.join("")}</ul></details>` : "";
+const urlFichier = x => `${CONFIG.url}/storage/v1/object/public/documents/${encodeURIComponent(x.fichier)}${/\.(pdf|jpe?g|png)$/.test(x.fichier) ? "" : "?download=" + encodeURIComponent(x.fichier_nom)}`;
+const piece = x => x.fichier ? `<div><a href="${esc(urlFichier(x))}" download="${esc(x.fichier_nom)}" target="_blank" rel="noopener noreferrer">${esc(x.fichier_nom)}</a></div>` : "";
 const lien = u => /^https?:\/\//i.test(u) ? `<div><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Ouvrir le lien</a></div>` : "";
 const ligneOff = (x, avecJour) => `<li>${rond}<div class="corps"><b class="${x.statut === "DEPROGRAMME" ? "fait" : ""}">${esc(x.module)}</b><br><span class="petit-txt">${avecJour ? dateC(x.jour) + ", " : ""}${x.debut} à ${x.fin}, ${esc(lieuOff(x))}, ${esc(x.prof)}</span>${motifOff(x) ? `<br><span class="petit-txt">${esc(motifOff(x))}</span>` : ""}</div>${x.statut === "DEPROGRAMME" ? '<span class="puce err">Déprogrammé</span>' : x.jour_initial ? '<span class="puce att">Déplacé</span>' : x.type !== "COURS" ? `<span class="puce">${esc(TYPES_OFF[x.type] || x.type)}</span>` : ""}</li>`;
 function quand(i) { const n = ecart(auj(), i); return n < 0 ? ["Date passée", ""] : n === 0 ? ["Aujourd'hui", "err"] : n === 1 ? ["Demain", "att"] : [`Dans ${n} jours`, n <= 3 ? "att" : ""]; }
-const ligneExo = (x, avecModule) => `<li><div class="corps"><b>${esc(x.titre)}</b><br><span class="petit-txt">${avecModule ? esc(x.module) : esc(TYPES_EXO[x.type] || x.type)}${x.echeance ? ", à rendre " + dateC(x.echeance) : ""}</span>${x.consigne ? `<p style="white-space:pre-line">${esc(x.consigne)}</p>` : ""}${lien(x.lien)}</div>${avecModule && x.echeance ? `<span class="puce ${quand(x.echeance)[1]}">${quand(x.echeance)[0]}</span>` : ""}</li>`;
+const ligneExo = (x, avecModule) => `<li><div class="corps"><b>${esc(x.titre)}</b><br><span class="petit-txt">${avecModule ? esc(x.module) : esc(TYPES_EXO[x.type] || x.type)}${x.echeance ? (x.type === "EXAMEN" ? ", épreuve du " : ", à rendre ") + dateC(x.echeance) : ""}</span>${x.consigne ? `<p style="white-space:pre-line">${esc(x.consigne)}</p>` : ""}${piece(x)}${lien(x.lien)}</div>${avecModule && x.echeance && x.type !== "EXAMEN" ? `<span class="puce ${quand(x.echeance)[1]}">${quand(x.echeance)[0]}</span>` : ""}</li>`;
 const ligneEcheance = x => { const q = quand(x.jour); return `<li>${rond}<div class="corps"><b>${esc(x.titre)}</b><br><span class="petit-txt">${esc(x.type)}${x.module ? ", " + esc(x.module) : ""}, ${dateC(x.jour)}${x.heure ? " à " + x.heure : ""}</span></div><span class="puce ${q[1]}">${q[0]}</span></li>`; };
 const etatPlanning = () => etatOff === "erreur" ? `<div class="avis"><div class="row"><span>${officiel() ? `Hors connexion : planning du ${new Date(OFF.le).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}. Il a pu changer depuis.` : "Planning de la classe indisponible : vérifier la connexion internet."}</span><button class="btn sec petit" data-a="actualiser">Réessayer</button></div></div>` : !officiel() ? '<div class="avis">Chargement du planning de la classe...</div>' : "";
 const bandeau = () => `<div class="row" style="margin-bottom:16px"><span class="puce" id="ma-classe">${esc(nomClasse())}</span><button class="btn sec petit" data-a="classe" aria-expanded="${choix}">${choix ? "Fermer" : "Changer de classe"}</button></div>${choix ? choixClasse() : aPreciser() ? `<div class="avis"><div class="row"><span>${aPreciser()}</span><button class="btn sec petit" data-a="classe">Choisir</button></div></div>` : ""}${etatPlanning()}${officiel() && !offs("0000", "9999").length ? `<div class="avis">L'emploi du temps de cette classe n'est pas encore publié. Il s'affichera ici dès sa publication.</div>` : ""}`;
@@ -155,12 +157,13 @@ const V = {
     const h = auj(), l = exos().sort((a, b) => (a.echeance || "9999").localeCompare(b.echeance || "9999")), de = t => l.filter(x => x.type === t && !(x.echeance && x.echeance < h)).map(x => ligneExo(x, 1));
     return `<div class="tete"><h2>Exercices et devoirs</h2>${l.some(x => x.echeance >= h) ? AGENDA : ""}</div>
       <div class="deux">${panneau("Devoirs à rendre", de("DEVOIR"), "Aucun devoir à rendre.")}${panneau("Exercices publiés", de("EXERCICE"), "Aucun exercice publié.")}</div>
-      ${passes(l.filter(x => x.type !== "SUPPORT" && x.echeance && x.echeance < h).reverse().map(x => ligneExo(x, 1)))}`;
+      ${passes(l.filter(x => ["EXERCICE", "DEVOIR"].includes(x.type) && x.echeance && x.echeance < h).reverse().map(x => ligneExo(x, 1)))}`;
   },
   examens() {
     const h = auj(), l = offs("0000", "9999").filter(x => EXAMENS.includes(x.type)), de = t => l.filter(x => x.type === t && x.jour >= h).map(x => ligneOff(x, 1));
     return `<div class="tete"><h2>Examens et évaluations</h2>${l.some(x => x.jour >= h && x.statut === "PREVU") ? AGENDA : ""}</div>
       <div class="deux">${panneau("Examens", de("EXAMEN"), "Aucun examen programmé dans les deux mois à venir.")}${panneau("Évaluations", de("EVALUATION"), "Aucune évaluation programmée dans les deux mois à venir.")}</div>
+      <div style="margin-top:16px">${panneau("Sujets et documents d'examen", exos().filter(x => x.type === "EXAMEN").map(x => ligneExo(x, 1)), "Aucun document d'examen publié.")}</div>
       ${passes(l.filter(x => x.jour < h).reverse().map(x => ligneOff(x, 1)))}`;
   },
 };

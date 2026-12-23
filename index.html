@@ -390,7 +390,7 @@
 
     <section class="onglet" id="o-exercices">
       <div class="panel">
-        <p style="margin-top:0">Supports, exercices et devoirs visibles par les étudiants de la classe. Le professeur peut aussi en ajouter depuis son lien personnel.</p>
+        <p style="margin-top:0">Exercices, devoirs, sujets d'examen et supports pour les étudiants de la classe, avec le fichier joint. Le professeur peut aussi en ajouter depuis son lien personnel.</p>
         <div class="row"><label>Niveau<select id="x-niveau"></select></label><label style="flex:1;min-width:220px">Module et classe<select id="x-aff"></select></label></div>
         <div id="x-corps"></div>
         <div id="m-exo" class="msg"></div>
@@ -1315,7 +1315,7 @@ function formulaireProf(m) {
         <label>Observation (facultatif)<input id="pf-obs" list="dl-obs" maxlength="500" value="${esc(s?.obs_prof || "NEANT")}"></label>
         <button class="btn large" id="pf-envoyer" type="submit" ${verrou ? "disabled" : ""}>${s ? "Renvoyer la correction" : "Envoyer"}</button>
       </form>
-      <button class="btn sec large" id="pf-exo" type="button">Exercices et supports pour la classe</button>
+      <button class="btn sec large" id="pf-exo" type="button">Joindre un exercice, un devoir, un examen ou un support</button>
     </div>`;
   $("#pf-retour").onclick = () => listeCoursProf();
   $("#pf-exo").onclick = () => { effacer("#m-prof"); exercicesProf(m); };
@@ -1332,26 +1332,59 @@ function formulaireProf(m) {
     $("#pf-corps").innerHTML = `<div class="envoye"><svg class="coche" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="23"/><path d="M15 27l7 7 15-15"/></svg>
       <div><b>Merci, c'est enregistré.</b>${esc(m.module)}, cours du ${dateFr(PF.date)}.
       Vous pouvez fermer cette page. Pour corriger, rouvrez votre lien.</div></div>
+      <button class="btn sec large" id="pf-exo2">Joindre un exercice, un devoir, un examen ou un support</button>
       <button class="btn sec large" id="pf-autre">Remplir un autre cours</button>`;
+    $("#pf-exo2").onclick = () => exercicesProf(m);
     $("#pf-autre").onclick = () => portailProf();
   };
 }
 
 // ================================================================ exercices et supports (assistant : base ; professeur : lien personnel)
-const TYPES_EXO = { EXERCICE: "Exercice", DEVOIR: "Devoir à rendre", SUPPORT: "Support de cours" };
+const TYPES_EXO = { EXERCICE: "Exercice", DEVOIR: "Devoir à rendre", EXAMEN: "Examen ou évaluation", SUPPORT: "Support de cours" };
+const urlFichier = x => `${CONFIG.url}/storage/v1/object/public/documents/${encodeURIComponent(x.fichier)}${/\.(pdf|jpe?g|png)$/.test(x.fichier) ? "" : "?download=" + encodeURIComponent(x.fichier_nom)}`;
+const heureFr = d => new Date(d).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const TYPES_FICHIER = { pdf: "application/pdf", doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
+const extension = f => f.name.split(".").pop().toLowerCase();
+function refusFichier(f) {
+  if (!TYPES_FICHIER[extension(f)]) return "Format non accepté : choisir un fichier PDF, Word, Excel, PowerPoint ou une photo (JPG, PNG).";
+  return f.size > 10485760 ? "Fichier trop lourd : 10 Mo au plus." : !f.size ? "Ce fichier est vide." : "";
+}
+// sends the file under a random name authorised for this module ; jeton: the professor's link, or null for a signed-in account
+async function deposer(f, affectation, jeton) {
+  const { data, error } = await sb.rpc("fichier_reserver", { p_affectation: affectation, p_nom: f.name, p_jeton: jeton }); if (error) return { error };
+  const envoi = await sb.storage.from("documents").upload(data, new Blob([f], { type: TYPES_FICHIER[extension(f)] }), { contentType: TYPES_FICHIER[extension(f)] });
+  return envoi.error ? { error: { message: "le fichier n'est pas parti, vérifier la connexion internet et réessayer." } } : { fichier: data, fichier_nom: f.name.slice(-200) };
+}
+const retirerFichier = x => x?.fichier ? sb.storage.from("documents").remove([x.fichier]) : null;
 const lienSur = u => /^https?:\/\//i.test(u || "") ? `<br><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">Ouvrir le lien</a>` : "";
 // zone: container; liste: rows; ajouter(o) and supprimer(id) return an error text or nothing; suppr(x): may this row be removed here
-function dessinerExercices(zone, liste, suppr, ajouter, supprimer) {
-  zone.innerHTML = (liste.length ? liste.map(x => `<div class="carte"><b>${esc(x.titre)}</b><div class="meta">${TYPES_EXO[x.type]}${x.echeance ? ", à rendre le " + dateFr(x.echeance) : ""}${x.par_prof ? ", ajouté par le professeur" : ""}${x.consigne ? `<br><span style="white-space:pre-line">${esc(x.consigne)}</span>` : ""}${lienSur(x.lien)}</div>
-      ${suppr(x) ? `<button type="button" class="btn del petit" data-xsup="${x.id}" style="margin-top:8px">Supprimer</button>` : ""}</div>`).join("") : `<p class="vide">Aucun exercice ni support pour ce module.</p>`) +
+function dessinerExercices(zone, liste, affectation, jeton, suppr, ajouter, supprimer) {
+  zone.innerHTML = (liste.length ? liste.map(x => `<div class="carte"><b>${esc(x.titre)}</b><div class="meta">${TYPES_EXO[x.type]}${x.echeance ? (x.type === "EXAMEN" ? " du " : ", à rendre le ") + dateFr(x.echeance) : ""}${x.par_prof ? ", ajouté par le professeur" : ""}${x.consigne ? `<br><span style="white-space:pre-line">${esc(x.consigne)}</span>` : ""}${x.fichier ? `<br><a href="${esc(urlFichier(x))}" download="${esc(x.fichier_nom)}" target="_blank" rel="noopener noreferrer">${esc(x.fichier_nom)}</a>` : ""}${lienSur(x.lien)}${new Date(x.visible_le) > new Date() ? `<br><b>Caché aux étudiants jusqu'au ${heureFr(x.visible_le)}</b>` : ""}</div>
+      ${suppr(x) ? `<button type="button" class="btn del petit" data-xsup="${x.id}" style="margin-top:8px">Supprimer</button>` : ""}</div>`).join("") : `<p class="vide">Rien n'est encore publié pour ce module.</p>`) +
     `<form class="carte"><b>Ajouter</b><label>Type<select name="type">${Object.entries(TYPES_EXO).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label><br>
       <label>Titre<input name="titre" required maxlength="200"></label><br><label>Consigne (facultatif)<textarea name="consigne" rows="3" maxlength="4000"></textarea></label><br>
-      <label>Lien vers le document (facultatif, Drive par exemple)<input type="url" name="lien" maxlength="1000" pattern="https?://.+" placeholder="https://"></label><br>
-      <label>À rendre le (facultatif)<input type="date" name="echeance"></label><br><button class="btn">Publier pour la classe</button></form>`;
-  zone.querySelectorAll("[data-xsup]").forEach(b => b.onclick = async () => { if (confirm("Supprimer cet élément ? Les étudiants ne le verront plus.")) { b.disabled = true; await supprimer(b.dataset.xsup); b.disabled = false; } });
-  zone.querySelector("form").onsubmit = async e => {
-    e.preventDefault(); const v = Object.fromEntries(new FormData(e.target)), b = e.target.querySelector("button"); b.disabled = true;
-    await ajouter({ type: v.type, titre: v.titre.trim(), consigne: v.consigne.trim(), lien: v.lien.trim(), echeance: v.echeance || null }); b.disabled = false;
+      <label>Fichier (facultatif, 10 Mo au plus : PDF, Word, Excel, PowerPoint ou photo)<input type="file" name="fichier" accept="${Object.keys(TYPES_FICHIER).map(e => "." + e).join(",")}"></label><br>
+      <label>Lien vers un document en ligne (facultatif)<input type="url" name="lien" maxlength="1000" pattern="https?://.+" placeholder="https://"></label><br>
+      <label><span data-date>À rendre le (facultatif)</span><input type="date" name="echeance"></label><br>
+      <label><span data-visible>Visible par les étudiants à partir du (vide : tout de suite)</span><input type="datetime-local" name="visible"></label><br><p class="msg err" data-refus style="display:none"></p><button class="btn">Publier pour la classe</button></form>`;
+  const forme = zone.querySelector("form"), refus = t => { const p = forme.querySelector("[data-refus]"); p.textContent = t; p.style.display = t ? "block" : "none"; };
+  forme.fichier.onchange = () => refus(forme.fichier.files[0] ? refusFichier(forme.fichier.files[0]) : "");
+  forme.type.onchange = () => {
+    const ex = forme.type.value === "EXAMEN"; forme.visible.required = ex;
+    forme.querySelector("[data-date]").textContent = ex ? "Date de l'examen (facultatif)" : "À rendre le (facultatif)";
+    forme.querySelector("[data-visible]").textContent = ex ? "Visible par les étudiants à partir du (choisir après l'épreuve pour garder le sujet secret)" : "Visible par les étudiants à partir du (vide : tout de suite)";
+  };
+  zone.querySelectorAll("[data-xsup]").forEach(b => b.onclick = async () => { if (confirm("Supprimer cet élément ? Les étudiants ne le verront plus.")) { b.disabled = true; await supprimer(liste.find(x => x.id === b.dataset.xsup)); b.disabled = false; } });
+  forme.onsubmit = async e => {
+    e.preventDefault(); const v = Object.fromEntries(new FormData(forme)), b = forme.querySelector("button"), f = forme.fichier.files[0];
+    refus(f ? refusFichier(f) : ""); if (f && refusFichier(f)) return;
+    if (v.type === "EXAMEN" && v.echeance && v.visible.slice(0, 10) < v.echeance && !confirm("Ce document sera visible par les étudiants avant le jour de l'examen. Publier quand même ?")) return;
+    b.disabled = true; b.textContent = f ? "Envoi du fichier..." : "Publication..."; let depot = {};
+    if (f) depot = await deposer(f, affectation, jeton).catch(error => ({ error }));
+    if (depot.error) refus("Envoi impossible : " + depot.error.message);
+    else await ajouter({ type: v.type, titre: v.titre.trim(), consigne: v.consigne.trim(), lien: v.lien.trim(), echeance: v.echeance || null, visible_le: v.visible ? new Date(v.visible).toISOString() : new Date().toISOString(), ...depot });
+    b.disabled = false; b.textContent = "Publier pour la classe";
   };
 }
 async function ouvrirExercices() {
@@ -1368,7 +1401,7 @@ async function listerExercices() {
   if (error) return msg("#m-exo", "Chargement impossible : " + error.message, false);
   if ($("#x-aff").value !== a) return;                                  // another module was chosen meanwhile
   const fin = async ({ error }, t) => { if (error) return msg("#m-exo", "Refusé : " + error.message, false); await listerExercices(); msg("#m-exo", t, true); };
-  dessinerExercices($("#x-corps"), data, () => true, async o => fin(await sb.from("exercices").insert({ ...o, affectation_id: a }), "Publié pour la classe."), async id => fin(await sb.from("exercices").delete().eq("id", id), "Supprimé."));
+  dessinerExercices($("#x-corps"), data, a, null, () => true, async o => fin(await sb.from("exercices").insert({ ...o, affectation_id: a }), "Publié pour la classe."), async x => { const r = await sb.from("exercices").delete().eq("id", x.id); if (!r.error) await retirerFichier(x); await fin(r, "Supprimé."); });
 }
 $("#x-niveau").onchange = ouvrirExercices; $("#x-aff").onchange = () => { effacer("#m-exo"); listerExercices(); };
 async function exercicesProf(m) {
@@ -1378,9 +1411,10 @@ async function exercicesProf(m) {
   if (error) return msg("#m-prof", "Chargement impossible : vérifiez la connexion internet.", false);
   if (!$("#pf-exos")) return;
   const fin = async ({ error }, t) => { if (error) return msg("#m-prof", error.code === "P0001" ? error.message : "Envoi impossible : vérifiez la connexion internet et réessayez.", false); await exercicesProf(m); msg("#m-prof", t, true); };
-  dessinerExercices($("#pf-exos"), data.filter(x => x.affectation_id === m.affectation_id), x => x.par_prof,
-    async o => fin(await sb.rpc("prof_exercice_ajouter", { p_jeton: PF.jeton, p_affectation: m.affectation_id, p_type: o.type, p_titre: o.titre, p_consigne: o.consigne, p_lien: o.lien, p_echeance: o.echeance }), "Publié pour la classe."),
-    async id => fin(await sb.rpc("prof_exercice_supprimer", { p_jeton: PF.jeton, p_id: id }), "Supprimé."));
+  dessinerExercices($("#pf-exos"), data.filter(x => x.affectation_id === m.affectation_id), m.affectation_id, PF.jeton, x => x.par_prof,
+    async o => fin(await sb.rpc("prof_exercice_ajouter", { p_jeton: PF.jeton, p_affectation: m.affectation_id, p_type: o.type, p_titre: o.titre, p_consigne: o.consigne, p_lien: o.lien, p_echeance: o.echeance,
+      p_fichier: o.fichier || "", p_fichier_nom: o.fichier_nom || "", p_visible_le: o.visible_le }), "Publié pour la classe."),
+    async x => { const r = await sb.rpc("prof_exercice_supprimer", { p_jeton: PF.jeton, p_id: x.id }); if (!r.error) await retirerFichier(x); await fin(r, "Supprimé."); });
 }
 
 // ================================================================ démarrage
