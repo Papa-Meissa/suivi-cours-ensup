@@ -275,6 +275,7 @@
     <form id="f-inscription" style="display:none">
       <label>Nom complet<input id="i-nom" required></label><br>
       <label>E-mail<input type="email" id="i-email" required autocomplete="username"></label><br>
+      <label>Code d'inscription (donné par la direction)<input id="i-code" required autocomplete="off" placeholder="XXXX-XXXX-XXXX"></label><br>
       <label>Mot de passe (8 caractères minimum)<input type="password" id="i-mdp" required minlength="8" autocomplete="new-password"></label><br>
       <label>Confirmer le mot de passe<input type="password" id="i-mdp2" required minlength="8" autocomplete="new-password"></label><br>
       <button class="btn" type="submit">Créer mon compte</button>
@@ -400,7 +401,9 @@
     <section class="onglet" id="o-comptes">
       <div class="panel">
         <p style="margin-top:0">Valider les comptes : choisir le rôle et, pour un assistant, ses niveaux. La direction et l'administrateur voient tout.</p>
+        <div class="row" id="c-code" style="margin-bottom:12px"></div>
         <div class="scroll" id="c-liste"></div>
+        <details id="c-liens" style="margin-top:14px"><summary>Liens des professeurs : qui les a ouverts ou changés</summary><div class="scroll" id="c-journal"></div></details>
         <div id="m-comptes" class="msg"></div>
       </div>
     </section>
@@ -518,7 +521,7 @@ $("#f-connexion").onsubmit = async e => {
 $("#f-inscription").onsubmit = async e => {
   e.preventDefault();
   if ($("#i-mdp").value !== $("#i-mdp2").value) return msg("#m-auth", "Les deux mots de passe sont différents.", false);
-  const r = await fonctionComptes({ action: "inscrire", nom: $("#i-nom").value, email: $("#i-email").value, password: $("#i-mdp").value }, false);
+  const r = await fonctionComptes({ action: "inscrire", nom: $("#i-nom").value, email: $("#i-email").value, password: $("#i-mdp").value, code: $("#i-code").value }, false);
   if (r.erreur) return msg("#m-auth", r.erreur, false);
   msg("#m-auth", "Compte créé. Vous pouvez vous connecter ; la direction doit encore le valider.", true);
   $("#c-email").value = $("#i-email").value; document.querySelector('[data-auth="connexion"]').click();
@@ -1054,20 +1057,36 @@ function listerCumuls() {
 }
 
 // ================================================================ comptes (direction)
+async function dessinerCode() {
+  const { data, error } = await sb.from("reglages").select("valeur").eq("cle", "code_inscription"), code = data?.[0]?.valeur;
+  $("#c-code").innerHTML = error || !code ? "Code d'inscription indisponible." : `<span>Code d'inscription à donner aux nouveaux collègues : <b>${esc(code)}</b></span> <button class="btn sec petit" id="c-code-neuf">Changer le code</button>`;
+  if ($("#c-code-neuf")) $("#c-code-neuf").onclick = async () => {
+    if (!confirm("Changer le code d'inscription ? L'ancien ne marchera plus. Les comptes déjà créés ne changent pas.")) return;
+    const { error } = await sb.rpc("changer_code_inscription");
+    if (error) return msg("#m-comptes", "Changement refusé : " + error.message, false);
+    await dessinerCode(); msg("#m-comptes", "Nouveau code créé.", true);
+  };
+}
+async function dessinerJournal() {
+  const { data, error } = await sb.from("journal_liens").select("*").order("id", { ascending: false }).limit(100);
+  $("#c-journal").innerHTML = error ? "Historique indisponible." : !data.length ? `<p class="vide">Aucune ouverture de lien pour le moment.</p>` : `<table><tr><th>Date</th><th>Professeur</th><th>Action</th><th>Par</th></tr>${data.map(x => `<tr><td>${new Date(x.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(x.prof)}</td><td>${x.action === "CHANGE" ? "Lien changé" : "Lien ouvert"}</td><td>${esc(x.par)}</td></tr>`).join("")}</table>`;
+}
 async function dessinerComptes() {
   effacer("#m-comptes");
   const [p, pn, nv] = await Promise.all([sb.from("profils").select("*").order("created_at"), sb.from("profil_niveaux").select("*"), sb.from("niveaux").select("*").order("ordre")]);
   if (p.error) return msg("#m-comptes", p.error.message, false);
   const niv = nv.data || [];
+  await Promise.all([dessinerCode(), dessinerJournal()]);
+  const intouchable = u => u.role === "ADMIN" && moi.role !== "ADMIN";     // refused by the database too
   $("#c-liste").innerHTML = `<table><tr><th>Nom</th><th>E-mail</th><th>Rôle</th><th>Niveaux (assistant)</th><th>Inscrit le</th><th></th></tr>` +
-    p.data.map(u => `<tr data-u="${u.id}"><td><input data-c="nom" value="${esc(u.nom)}"></td><td>${esc(u.email)}</td>
-      <td><select data-c="role" ${u.id === moi.id ? "disabled" : ""}>${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === u.role ? "selected" : ""}>${v}</option>`).join("")}</select></td>
+    p.data.map(u => `<tr data-u="${u.id}"><td><input data-c="nom" value="${esc(u.nom)}" ${intouchable(u) ? "disabled" : ""}></td><td>${esc(u.email)}</td>
+      <td><select data-c="role" ${u.id === moi.id || intouchable(u) ? "disabled" : ""}>${Object.entries(ROLES).filter(([k]) => k !== "ADMIN" || moi.role === "ADMIN" || u.role === "ADMIN").map(([k, v]) => `<option value="${k}" ${k === u.role ? "selected" : ""}>${v}</option>`).join("")}</select></td>
       <td>${niv.map(n => `<label class="chk"><input type="checkbox" data-n="${n.id}" ${pn.data.some(x => x.profil_id === u.id && x.niveau_id === n.id) ? "checked" : ""}>${esc(n.code)}</label>`).join("")}</td>
       <td>${new Date(u.created_at).toLocaleDateString("fr-FR")}</td>
-      <td style="white-space:nowrap"><button class="btn petit" data-enr>Enregistrer</button> <button class="btn sec petit" data-mdp>Mot de passe</button>
-      ${u.id === moi.id ? "" : `<button class="btn del petit" data-sup>Supprimer</button>`}</td></tr>`).join("") + `</table>`;
+      <td style="white-space:nowrap">${intouchable(u) ? "Réservé à l'administrateur" : `<button class="btn petit" data-enr>Enregistrer</button> <button class="btn sec petit" data-mdp>Mot de passe</button>
+      ${u.id === moi.id ? "" : `<button class="btn del petit" data-sup>Supprimer</button>`}`}</td></tr>`).join("") + `</table>`;
   $("#c-liste").querySelectorAll("tr[data-u]").forEach(tr => {
-    const id = tr.dataset.u;
+    const id = tr.dataset.u; if (!tr.querySelector("[data-enr]")) return;
     tr.querySelector("[data-enr]").onclick = async () => {
       // un seul assistant par niveau : prévenir avant d'en donner un déjà suivi par quelqu'un d'autre
       const pris = tr.querySelector('[data-c="role"]').value !== "ASSISTANT" ? [] : [...tr.querySelectorAll("[data-n]:checked")].flatMap(c => { const a = p.data.find(u => u.id !== id && u.role === "ASSISTANT" && pn.data.some(x => x.profil_id === u.id && x.niveau_id === c.dataset.n)); return a ? [`${niv.find(n => n.id === c.dataset.n).code} (${a.nom || a.email})`] : []; });
@@ -1113,7 +1132,7 @@ async function ouvrirParam(majSemestres = true) {
     attributions: "Pour le semestre choisi, une ligne par cours : groupe (ou regroupement), professeur, module, filières, volume, heures par séance, effectif, dates. Un cours suivi ensemble par plusieurs filières ou classes tient sur une seule ligne : filières séparées par des tirets (TL - CI - MAN) et effectif total. La date de fin, facultative, arrête le module (utile quand un groupe en retard fait son tronc commun pendant le semestre des autres).",
     semestres: "Créer les semestres du niveau (ex. TRONC COMMUN, SEMESTRE 1) avec leurs dates. Un semestre sans date de début n'apparaît pas encore dans la saisie ni sur les liens des professeurs. L'ordre fixe l'ordre des blocs dans le tableau.",
     groupes: "Créer les groupes du tronc commun (GROUPE A, GROUPE B...) et les regroupements de la spécialisation (GROUPE A,B ; GROUPE A-C ; GROUPE C,D ; GROUPE E,F...). Chaque semestre et groupe forme un bloc du tableau.",
-    profs: "Liste des professeurs (commune à tous les niveaux). Chaque professeur a un lien personnel pour envoyer le contenu de ses cours depuis son téléphone ou son ordinateur : « WhatsApp » ouvre un message prêt à lui envoyer (numéro au format 77 123 45 67), « Changer » désactive l'ancien lien s'il a été perdu ou partagé. Un professeur décoché « Actif » ne peut plus utiliser son lien.",
+    profs: "Liste des professeurs (commune à tous les niveaux). Chaque professeur a un lien personnel pour envoyer le contenu de ses cours depuis son téléphone ou son ordinateur : « WhatsApp » ouvre un message prêt à lui envoyer (numéro au format 77 123 45 67), « Changer » désactive l'ancien lien s'il a été perdu ou partagé. Un professeur décoché « Actif » ne peut plus utiliser son lien. Un assistant n'ouvre que les liens des professeurs de ses niveaux ; chaque ouverture et chaque changement sont notés dans « Comptes ».",
     modules: "Liste des modules (commune à tous les niveaux) avec leur volume horaire habituel.",
     niveaux: "Niveaux d'étude. Semaine LUN-SAM (Licence) ou SAM-DIM (Master).",
   };
@@ -1127,12 +1146,12 @@ async function ouvrirParam(majSemestres = true) {
       { f: "code", l: "Code (L1, M2...)" }, { f: "libelle", l: "Libellé" },
       { f: "type_semaine", l: "Semaine", type: "select", options: [["LUN-SAM","Lundi au samedi"],["SAM-DIM","Samedi et dimanche"]] },
       { f: "ordre", l: "Ordre", type: "number" }], defauts: () => ({ type_semaine: "LUN-SAM", ordre: 9 }), apres: () => demarrer() });
-  if (PO === "profs") return editeur({ table: "profs", ordre: "nom", cols: [
+  if (PO === "profs") return editeur({ table: "profs", colonnes: "id, civilite, nom, prenom, telephone, actif", ordre: "nom", cols: [
       { f: "civilite", l: "Civilité", type: "select", options: ["M.","Mme","Mlle","Dr","Pr"].map(x => [x, x]) },
       { f: "nom", l: "Nom" }, { f: "prenom", l: "Prénom" }, { f: "telephone", l: "Téléphone" }, { f: "actif", l: "Actif", type: "check" },
-      { f: "jeton", l: "Lien de saisie du professeur", type: "rendu", rendu: (r, i) => r.id && r.jeton
+      ...lecteur() ? [] : [{ f: "lien", l: "Lien de saisie du professeur", type: "rendu", rendu: (r, i) => r.id
           ? `<span style="white-space:nowrap"><button class="btn sec petit" data-lien="copier" data-j="${i}">Copier</button> <button class="btn sec petit" data-lien="wa" data-j="${i}">WhatsApp</button> <button class="btn del petit" data-lien="changer" data-j="${i}">Changer</button></span>`
-          : `<span style="color:var(--gris);font-size:12px">après « Enregistrer »</span>` }],
+          : `<span style="color:var(--gris);font-size:12px">après « Enregistrer »</span>` }]],
       defauts: () => ({ civilite: "M.", actif: true }), brancher: brancherLiensProfs });
   if (PO === "modules") return editeur({ table: "modules", ordre: "intitule", cols: [{ f: "intitule", l: "Intitulé du module" }, { f: "volume_defaut", l: "Volume habituel (H)", type: "number" }], defauts: () => ({ volume_defaut: 20 }) });
   if (!nid) return $("#p-table").innerHTML = `<p class="vide">Aucun niveau.</p>`;
@@ -1160,28 +1179,31 @@ async function ouvrirParam(majSemestres = true) {
 const lienProf = jeton => location.origin + location.pathname + "#prof=" + jeton;
 function brancherLiensProfs(lignes) {
   $("#p-table").querySelectorAll("[data-lien]").forEach(b => b.onclick = async () => {
-    const r = lignes[+b.dataset.j], qui = `${r.civilite} ${r.nom}`, lien = lienProf(r.jeton);
-    if (b.dataset.lien === "copier") {
+    const r = lignes[+b.dataset.j], qui = `${r.civilite} ${r.nom}`, fait = b.dataset.lien;
+    if (fait === "changer" && !confirm(`Changer le lien de ${qui} ? L'ancien lien ne marchera plus : il faudra lui envoyer le nouveau.`)) return;
+    const fen = fait === "wa" ? window.open("", "_blank") : null; if (fen) fen.opener = null;   // opened during the click, else the phone blocks it
+    const { data: jeton, error } = await sb.rpc(fait === "changer" ? "changer_lien" : "lien_prof", { p_prof: r.id });
+    if (error) { fen?.close(); return msg("#m-param", error.message, false); }
+    const lien = lienProf(jeton);
+    if (fait === "copier") {
       try { await navigator.clipboard.writeText(lien); msg("#m-param", `Lien de ${qui} copié : le coller dans un message pour le lui envoyer.`, true); }
       catch { prompt("Copier ce lien :", lien); }
       return;
     }
-    if (b.dataset.lien === "wa") {
+    if (fait === "wa") {
       const texte = `Bonjour ${qui}, voici votre lien personnel ENSUP Afrique pour indiquer le contenu de vos cours à la fin de chaque séance, depuis votre téléphone ou votre ordinateur :\n${lien}\nCe lien vous est réservé : merci de ne pas le partager.`;
-      window.open(`https://wa.me/${numeroWa(r.telephone)}?text=${encodeURIComponent(texte)}`, "_blank", "noopener");
+      const url = `https://wa.me/${numeroWa(r.telephone)}?text=${encodeURIComponent(texte)}`;
+      if (fen) fen.location.replace(url); else location.href = url;
       return;
     }
-    if (!confirm(`Changer le lien de ${qui} ? L'ancien lien ne marchera plus : il faudra lui envoyer le nouveau.`)) return;
-    const jeton = crypto.randomUUID(), { error } = await sb.from("profs").update({ jeton }).eq("id", r.id);
-    if (error) return msg("#m-param", "Changement refusé : " + error.message, false);
-    r.jeton = jeton; msg("#m-param", `Nouveau lien créé pour ${qui}. L'envoyer avec « WhatsApp » ou « Copier ».`, true);
+    msg("#m-param", `Nouveau lien créé pour ${qui}. L'envoyer avec « WhatsApp » ou « Copier ».`, true);
   });
 }
 function anneeScolaire(isoD) { const d = isoD ? jour(isoD) : new Date(), y = d.getFullYear(); return d.getMonth() >= 8 ? `${y}-${y + 1}` : `${y - 1}-${y}`; }
 
 // generic editable table: load, add, edit, save (upsert), delete
 async function editeur(cfg) {
-  let q = sb.from(cfg.table).select("*"); if (cfg.filtre) q = q.eq(cfg.filtre[0], cfg.filtre[1]);
+  let q = sb.from(cfg.table).select(cfg.colonnes || "*"); if (cfg.filtre) q = q.eq(cfg.filtre[0], cfg.filtre[1]);
   const { data, error } = await q.order(cfg.ordre);
   if (error) return msg("#m-param", error.message, false);
   const lignes = data.map(x => ({ ...x }));
@@ -1219,7 +1241,7 @@ async function editeur(cfg) {
       const aEnr = lignes.filter(r => r._modifie).map(r => { const o = { ...r }; delete o._modifie; if (!o.id) delete o.id; return o; });
       if (!aEnr.length) return msg("#m-param", "Rien à enregistrer.", true);
       for (const o of aEnr) {
-        const { error } = o.id ? await sb.from(cfg.table).update(o).eq("id", o.id) : await sb.from(cfg.table).insert(o);
+        const { id, ...valeurs } = o, { error } = id ? await sb.from(cfg.table).update(valeurs).eq("id", id) : await sb.from(cfg.table).insert(o);
         if (error) return msg("#m-param", "Enregistrement refusé : " + (error.code === "23505" ? "doublon (cette ligne existe déjà)." : error.code === "23502" ? "une case obligatoire est vide." : error.message), false);
       }
       msg("#m-param", "Enregistré.", true); cfg.apres?.(); editeur(cfg);

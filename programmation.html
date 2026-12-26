@@ -403,9 +403,9 @@ const CLE_DEMANDES = "ensup-demandes-dispo";                             // date
 const demandes = () => JSON.parse(localStorage.getItem(CLE_DEMANDES) || "{}");
 const dateLimite = i => i ? fmt(i, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "";
 async function fenetreDemande(id) {
-  const a = duNiveau().find(a => a.prof_id === id), [p] = verif(await sb.from("profs").select("telephone, jeton, actif").eq("id", id));
+  const a = duNiveau().find(a => a.prof_id === id), [p] = verif(await sb.from("profs").select("telephone, actif").eq("id", id));
   if (!p?.actif) return annoncer("Ce professeur est désactivé : son lien ne marche pas.", true);
-  const u = new URL("./", location.href); u.hash = `prof=${p.jeton}&dispo`; const jusqu = plus(auj(), 7);
+  const u = new URL("./", location.href); u.hash = `prof=${verif(await sb.rpc("lien_prof", { p_prof: id }))}&dispo`; const jusqu = plus(auj(), 7);
   F = { sorte: "demande", x: a, tel: numeroWa(p.telephone), limite: dateLimite(jusqu) };
   $("#champs").innerHTML = champ("limite", "Réponse attendue au plus tard le", `<input type="date" name="limite" min="${auj()}" value="${jusqu}">`)
     + champ("message", "Message (modifiable)", `<textarea name="message" rows="15" required>${esc(messageDispo({ civ: a.civ, nom: a.nomProf, annee: a.semestre.annee, limite: F.limite, lien: u.href }))}</textarea>`, 1)
