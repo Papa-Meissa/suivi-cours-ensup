@@ -404,6 +404,23 @@
         <div class="row" id="c-code" style="margin-bottom:12px"></div>
         <div class="scroll" id="c-liste"></div>
         <details id="c-liens" style="margin-top:14px"><summary>Liens des professeurs : qui les a ouverts ou changés</summary><div class="scroll" id="c-journal"></div></details>
+        <details id="c-actions" style="margin-top:14px"><summary>Journal des actions : qui a changé quoi, et quand</summary>
+          <div class="row" style="margin:10px 0">
+            <label>Sujet<select id="j-quoi"></select></label>
+            <label>Du<input type="date" id="j-du"></label>
+            <label>Au<input type="date" id="j-au"></label>
+            <button class="btn sec" id="j-voir">Afficher</button>
+          </div>
+          <div class="scroll" id="j-liste" style="max-height:460px;overflow:auto"></div>
+        </details>
+        <div id="c-sauvegarde" style="margin-top:18px">
+          <h3 style="margin:0 0 6px">Sauvegarde</h3>
+          <p id="b-derniere" style="margin:0 0 8px"></p>
+          <div id="b-admin">
+            <button class="btn" id="b-faire">Télécharger la sauvegarde</button>
+            <p style="margin:8px 0 0">Fichier ZIP avec toutes les données et les fichiers joints. Il contient des noms, des e-mails et des téléphones : le garder dans un endroit sûr, hors de cet ordinateur, et ne pas l'envoyer par WhatsApp.</p>
+          </div>
+        </div>
         <div id="m-comptes" class="msg"></div>
       </div>
     </section>
@@ -1071,12 +1088,68 @@ async function dessinerJournal() {
   const { data, error } = await sb.from("journal_liens").select("*").order("id", { ascending: false }).limit(100);
   $("#c-journal").innerHTML = error ? "Historique indisponible." : !data.length ? `<p class="vide">Aucune ouverture de lien pour le moment.</p>` : `<table><tr><th>Date</th><th>Professeur</th><th>Action</th><th>Par</th></tr>${data.map(x => `<tr><td>${new Date(x.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</td><td>${esc(x.prof)}</td><td>${x.action === "CHANGE" ? "Lien changé" : "Lien ouvert"}</td><td>${esc(x.par)}</td></tr>`).join("")}</table>`;
 }
+// ---------------- journal des actions et sauvegarde
+const SUJETS = { seances: "Séance", semaines: "Semaine de suivi", creneaux: "Créneau d'emploi du temps", affectations: "Cours attribué", exercices: "Exercice ou examen", cumuls: "Cumul", profils: "Compte", profil_niveaux: "Niveau d'un compte",
+  profs: "Professeur", disponibilites: "Disponibilités", modules: "Module", groupes: "Groupe", semestres: "Semestre", niveaux: "Niveau", salles: "Salle", reglages: "Réglage", sauvegarde: "Sauvegarde" };
+const OPERATIONS = { AJOUT: "Ajout", MODIFICATION: "Modification", SUPPRESSION: "Suppression", "MOT DE PASSE": "Mot de passe changé", TELECHARGEMENT: "Téléchargement" };
+const CHAMPS = { heures: "heures", contenu: "contenu", objectif: "objectif", obs_prof: "observation du professeur", obs_classe: "observation de la classe", actions: "actions", presents: "présents", effectif: "effectif", type: "type", semaine: "semaine",
+  statut: "statut", commentaire: "commentaire", jour: "jour", debut: "début", fin: "fin", salle_id: "salle", publie: "publié", motif: "motif", prof_id: "professeur", module_id: "module", groupe_id: "groupe", volume: "volume", heures_seance: "heures par séance",
+  filieres: "filières", date_debut: "début", date_fin: "fin", nom: "nom", prenom: "prénom", role: "rôle", telephone: "téléphone", actif: "actif", titre: "titre", consigne: "consigne", echeance: "date", plages: "plages", note: "note", prof_le: "envoi du professeur" };
+$("#j-quoi").innerHTML = `<option value="">Tous</option>` + Object.entries(SUJETS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+$("#c-actions").ontoggle = () => { if ($("#c-actions").open) dessinerActions(); };
+$("#j-voir").onclick = () => dessinerActions();
+async function dessinerActions() {
+  const zone = $("#j-liste"), r = await sb.rpc("journal_consulter", { p_quoi: $("#j-quoi").value || null, p_du: $("#j-du").value || null, p_au: $("#j-au").value || null });
+  if (r.error) return zone.innerHTML = "Journal indisponible.";
+  if (!r.data.length) return zone.innerHTML = `<p class="vide">Aucune action pour ce choix.</p>`;
+  const noms = {}, lus = await Promise.all(["profs", "modules", "salles", "groupes"].map(t => lireTout(() => sb.from(t).select(t === "modules" ? "id, intitule" : "id, nom")).catch(() => [])));
+  lus.flat().forEach(x => noms[x.id] = x.nom || x.intitule);
+  const val = v => v === null || v === "" ? "vide" : v === true ? "oui" : v === false ? "non" : typeof v === "object" ? "voir l'écran" : /^[0-9a-f-]{36}$/.test(v) ? noms[v] || "supprimé" : /^\d{4}-\d\d-\d\d$/.test(v) ? dateFr(v) : ROLES[v] || String(v).slice(0, 120);
+  const detail = x => {
+    if (x.nombre > 1) return `<b>${x.nombre} lignes</b><br>${x.exemples.map(esc).join("<br>")}${x.nombre > x.exemples.length ? "<br>..." : ""}`;
+    const lib = esc(x.exemples[0] || "");
+    if (x.operation === "MODIFICATION" && x.apres) return lib + Object.keys(x.apres).filter(k => CHAMPS[k]).map(k => `<br>${CHAMPS[k]} : ${esc(val(x.avant?.[k] ?? null))} remplacé par <b>${esc(val(x.apres[k]))}</b>`).join("");
+    if (x.operation === "SUPPRESSION" && x.avant?.contenu) return `${lib}<br>contenu supprimé : ${esc(String(x.avant.contenu).slice(0, 300))}`;
+    return lib;
+  };
+  zone.innerHTML = `<table><tr><th>Date</th><th>Par</th><th>Sujet</th><th>Action</th><th style="min-width:280px">Détail</th></tr>${r.data.map(x => `<tr><td style="white-space:nowrap">${heureFr(x.le)}</td><td>${esc(x.par)}</td><td>${esc(SUJETS[x.quoi] || x.quoi)}</td><td>${esc(OPERATIONS[x.operation])}</td><td>${detail(x)}</td></tr>`).join("")}</table>${r.data.length === 200 ? "<p>Seules les 200 actions les plus récentes sont affichées : choisir un sujet ou des dates pour voir les autres.</p>" : ""}`;
+}
+async function dessinerSauvegarde() {
+  $("#b-admin").hidden = moi.role !== "ADMIN";
+  const { data, error } = await sb.from("journal_actions").select("le, par").eq("quoi", "sauvegarde").order("id", { ascending: false }).limit(1), x = data?.[0];
+  const jours = x ? Math.floor((Date.now() - new Date(x.le)) / 864e5) : null;
+  $("#b-derniere").innerHTML = error ? "Sauvegarde indisponible." : !x ? "<b>Aucune sauvegarde téléchargée pour le moment.</b> En faire une chaque semaine." : `Dernière sauvegarde : ${heureFr(x.le)}, par ${esc(x.par)}.${jours >= 7 ? ` <b>Elle date de ${jours} jours : en faire une nouvelle.</b>` : ""}`;
+}
+const chargerZip = () => window.JSZip ? Promise.resolve() : new Promise((ok, non) => {
+  const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"; s.crossOrigin = "anonymous";
+  s.integrity = "sha512-XMVd28F1oH/O71fzwBnV7HucLxVwtxf26XV8P4wPk26EDxuGZ91N8bsOttmnomcCD3CS5ZMRL50H0GgOHvegtg=="; s.onload = ok; s.onerror = () => non(new Error("vérifier la connexion internet et réessayer.")); document.head.append(s);
+});
+$("#b-faire").onclick = async () => {
+  const b = $("#b-faire"); b.disabled = true; msg("#m-comptes", "Sauvegarde en cours : ne pas fermer la page.", true);
+  try {
+    await chargerZip();
+    const { data, error } = await sb.rpc("sauvegarder"); if (error) throw error;
+    const zip = new JSZip(), t = data.tables, joints = [...new Set(t.exercices.map(x => x.fichier).filter(Boolean))], perdus = [];
+    // ponytail: every file held in memory; beyond a few hundred MB, copy the storage from the server instead
+    for (const f of joints) {
+      const r = await fetch(`${CONFIG.url}/storage/v1/object/public/documents/${encodeURIComponent(f)}`).catch(() => null);
+      if (r?.ok) zip.file("fichiers/" + f, await r.blob()); else perdus.push(f);
+    }
+    zip.file("donnees.json", JSON.stringify(data));
+    zip.file("LISEZ-MOI.txt", `Sauvegarde de l'application Suivi des cours, ${heureFr(data.le)}\r\n\r\ndonnees.json : toutes les données.\r\nfichiers : ${joints.length - perdus.length} fichier(s) joint(s) aux cours.${perdus.length ? `\r\nFICHIERS MANQUANTS : ${perdus.join(", ")}` : ""}\r\n\r\nNon copiés, par sécurité : les mots de passe, les liens personnels des professeurs et le code d'inscription.\r\nPour remettre les données : outil supabase/restaurer.mjs, par la personne qui entretient l'application.\r\n\r\nCe fichier contient des données personnelles : le garder dans un endroit sûr.\r\n`);
+    const a = document.createElement("a"); a.href = URL.createObjectURL(await zip.generateAsync({ type: "blob", compression: "DEFLATE" }));
+    a.download = `sauvegarde-suivi-cours-${iso(new Date())}.zip`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    msg("#m-comptes", `Sauvegarde téléchargée : ${t.seances.length} séances, ${t.creneaux.length} créneaux, ${joints.length - perdus.length} fichier(s) joint(s).${perdus.length ? ` ${perdus.length} fichier(s) joint(s) n'ont pas pu être copiés : réessayer.` : ""} La ranger hors de cet ordinateur.`, !perdus.length);
+    dessinerSauvegarde();
+  } catch (e) { msg("#m-comptes", "Sauvegarde impossible : " + e.message, false); }
+  b.disabled = false;
+};
 async function dessinerComptes() {
   effacer("#m-comptes");
   const [p, pn, nv] = await Promise.all([sb.from("profils").select("*").order("created_at"), sb.from("profil_niveaux").select("*"), sb.from("niveaux").select("*").order("ordre")]);
   if (p.error) return msg("#m-comptes", p.error.message, false);
   const niv = nv.data || [];
-  await Promise.all([dessinerCode(), dessinerJournal()]);
+  await Promise.all([dessinerCode(), dessinerJournal(), dessinerSauvegarde(), $("#c-actions").open ? dessinerActions() : null]);
   const intouchable = u => u.role === "ADMIN" && moi.role !== "ADMIN";     // refused by the database too
   $("#c-liste").innerHTML = `<table><tr><th>Nom</th><th>E-mail</th><th>Rôle</th><th>Niveaux (assistant)</th><th>Inscrit le</th><th></th></tr>` +
     p.data.map(u => `<tr data-u="${u.id}"><td><input data-c="nom" value="${esc(u.nom)}" ${intouchable(u) ? "disabled" : ""}></td><td>${esc(u.email)}</td>
@@ -1094,8 +1167,10 @@ async function dessinerComptes() {
       const maj = { nom: tr.querySelector('[data-c="nom"]').value.trim() };
       if (id !== moi.id) maj.role = tr.querySelector('[data-c="role"]').value;
       let { error } = await sb.from("profils").update(maj).eq("id", id);
-      if (!error) ({ error } = await sb.from("profil_niveaux").delete().eq("profil_id", id));
-      const coches = [...tr.querySelectorAll("[data-n]:checked")].map(c => ({ profil_id: id, niveau_id: c.dataset.n }));
+      // only the levels really added or removed: the journal stays readable
+      const voulus = [...tr.querySelectorAll("[data-n]:checked")].map(c => c.dataset.n), avant = pn.data.filter(x => x.profil_id === id).map(x => x.niveau_id), otes = avant.filter(x => !voulus.includes(x));
+      if (!error && otes.length) ({ error } = await sb.from("profil_niveaux").delete().eq("profil_id", id).in("niveau_id", otes));
+      const coches = voulus.filter(x => !avant.includes(x)).map(x => ({ profil_id: id, niveau_id: x }));
       if (!error && coches.length) ({ error } = await sb.from("profil_niveaux").insert(coches));
       if (error) return msg("#m-comptes", "Refusé : " + error.message, false);
       await dessinerComptes(); msg("#m-comptes", "Compte enregistré.", true);
