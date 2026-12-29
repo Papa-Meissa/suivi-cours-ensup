@@ -439,6 +439,7 @@ const TYPES = ["PRISE DE CONTACT","COURS","TD/TP","EVALUATION","EXAMEN","RATTRAP
 const SANS_COURS = t => t === "ANNULE" || t === "DEPROGRAMME";   // 0 hour, cumul unchanged
 const TEXTE_SANS = { ANNULE: "COURS ANNULE", DEPROGRAMME: "COURS DEPROGRAMME" };
 const ROLES = { EN_ATTENTE: "En attente", ASSISTANT: "Assistant(e) suivi des cours", PROGRAMMATION: "Responsable de la programmation", DIRECTION: "Direction des études", ADMIN: "Administrateur" };
+const suitNiveaux = role => ["ASSISTANT", "ADMIN"].includes(role);     // the administrator can also follow levels
 const STATUTS = { BROUILLON: "Brouillon", SOUMISE: "Soumise", VERIFIEE: "Vérifiée", A_CORRIGER: "À corriger" };
 let moi = null, NIV = [];
 const cacheNiveau = {};
@@ -981,7 +982,7 @@ async function lireCumuls() {
 async function suiviNiveaux() {
   const [p, pn] = await Promise.all([sb.from("profils").select("id, nom, email, role"), sb.from("profil_niveaux").select("*")]); if (p.error || pn.error) throw p.error || pn.error;
   $("#k-niveaux").innerHTML = `<table><tr><th>Niveau</th><th>Assistant(e) responsable</th><th>Dernier cumul envoyé</th></tr>${NIV.map(n => {
-    const q = p.data.filter(u => u.role === "ASSISTANT" && pn.data.some(x => x.profil_id === u.id && x.niveau_id === n.id)).map(u => u.nom || u.email), c = CU.liste.find(x => x.statut === "ENVOYE" && x.donnees.niveau === n.code);
+    const q = p.data.filter(u => suitNiveaux(u.role) && pn.data.some(x => x.profil_id === u.id && x.niveau_id === n.id)).map(u => u.nom || u.email), c = CU.liste.find(x => x.statut === "ENVOYE" && x.donnees.niveau === n.code);
     return `<tr><td><b>${esc(n.code)}</b></td><td>${q.length ? esc(q.join(", ")) : '<span class="statut st-A_CORRIGER">Aucun assistant</span>'}${q.length > 1 ? ' <span class="statut st-A_CORRIGER">Plusieurs</span>' : ""}</td><td>${c ? `${cuPeriode(c.du, c.au)}, ${esc(c.donnees.groupe)}` : "Aucun"}</td></tr>`; }).join("")}</table>`;
 }
 async function ouvrirCumuls() {
@@ -1162,7 +1163,7 @@ async function dessinerComptes() {
     const id = tr.dataset.u; if (!tr.querySelector("[data-enr]")) return;
     tr.querySelector("[data-enr]").onclick = async () => {
       // un seul assistant par niveau : prévenir avant d'en donner un déjà suivi par quelqu'un d'autre
-      const pris = tr.querySelector('[data-c="role"]').value !== "ASSISTANT" ? [] : [...tr.querySelectorAll("[data-n]:checked")].flatMap(c => { const a = p.data.find(u => u.id !== id && u.role === "ASSISTANT" && pn.data.some(x => x.profil_id === u.id && x.niveau_id === c.dataset.n)); return a ? [`${niv.find(n => n.id === c.dataset.n).code} (${a.nom || a.email})`] : []; });
+      const pris = !suitNiveaux(tr.querySelector('[data-c="role"]').value) ? [] : [...tr.querySelectorAll("[data-n]:checked")].flatMap(c => { const a = p.data.find(u => u.id !== id && suitNiveaux(u.role) && pn.data.some(x => x.profil_id === u.id && x.niveau_id === c.dataset.n)); return a ? [`${niv.find(n => n.id === c.dataset.n).code} (${a.nom || a.email})`] : []; });
       if (pris.length && !confirm(`Chaque niveau est suivi par un seul assistant. Déjà attribué : ${pris.join(", ")}. L'attribuer aussi à ce compte ?`)) return;
       const maj = { nom: tr.querySelector('[data-c="nom"]').value.trim() };
       if (id !== moi.id) maj.role = tr.querySelector('[data-c="role"]').value;
