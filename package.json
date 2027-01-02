@@ -1,0 +1,11 @@
+{
+  "name": "suivi-cours-ensup",
+  "private": true,
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "exceljs": "4.4.0"
+  }
+}
